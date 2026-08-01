@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kai's FRC Shirt Collection</title>
+<link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+
+<header class="site-header">
+  <div class="brand">
+    <h1>Kai's Shirt Collection</h1>
+    <span>FRC &middot; FTC &middot; FLL Trading Inventory</span>
+  </div>
+  <div class="header-actions">
+    <button id="importSeedBtn" class="btn btn-secondary admin-only inline" style="display:none;">Import Sheet Data</button>
+    <button id="loginBtn" class="btn btn-ghost">Admin Sign In</button>
+    <button id="logoutBtn" class="btn btn-ghost" style="display:none;">Sign Out</button>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab-btn active" data-tab="inventory">Inventory</button>
+  <button class="tab-btn" data-tab="wishlist">Wishlist</button>
+  <button class="tab-btn" data-tab="trades">Pending Trades</button>
+</nav>
+
+<main>
+
+  <!-- INVENTORY -->
+  <section id="tab-inventory" class="tab-panel active">
+    <div class="toolbar">
+      <input type="text" id="inventorySearch" placeholder="Search team #, name, or notes&hellip;" />
+      <select id="inventoryGroupFilter">
+        <option value="">All collections</option>
+      </select>
+      <select id="inventoryStatusFilter">
+        <option value="">All statuses</option>
+      </select>
+      <span class="spacer"></span>
+      <span class="count-pill" id="inventoryCount">0 items</span>
+      <button id="addInventoryBtn" class="btn btn-primary admin-only inline">+ Add Shirt</button>
+    </div>
+    <div id="inventoryContainer"></div>
+  </section>
+
+  <!-- WISHLIST -->
+  <section id="tab-wishlist" class="tab-panel">
+    <p class="hint">Items Kai is actively looking to trade for.</p>
+    <div class="toolbar">
+      <input type="text" id="wishlistSearch" placeholder="Search team #, name, or notes&hellip;" />
+      <span class="spacer"></span>
+      <span class="count-pill" id="wishlistCount">0 items</span>
+      <button id="addWishlistBtn" class="btn btn-primary admin-only inline">+ Add Wishlist Item</button>
+    </div>
+    <div class="grid" id="wishlistGrid"></div>
+  </section>
+
+  <!-- PENDING TRADES -->
+  <section id="tab-trades" class="tab-panel">
+    <p class="hint">In-progress trades Kai has lined up.</p>
+    <div class="toolbar">
+      <span class="spacer"></span>
+      <button id="addTradeBtn" class="btn btn-primary admin-only inline">+ Add Trade</button>
+    </div>
+    <div style="overflow-x:auto;">
+      <table class="trades-table">
+        <thead>
+          <tr>
+            <th>Team #</th>
+            <th>Who</th>
+            <th>Trading For</th>
+            <th>Trading Away</th>
+            <th>Ticket #</th>
+            <th>Confirmed?</th>
+            <th>Done?</th>
+            <th>Notes</th>
+            <th class="admin-only">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="tradesBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<footer>Kai's FRC shirt trading catalog &mdash; built from the family inventory spreadsheet.</footer>
+
+<!-- Login Modal -->
+<div class="modal-overlay" id="loginModal">
+  <div class="modal">
+    <button class="modal-close" data-close="loginModal">&times;</button>
+    <h2>Admin Sign In</h2>
+    <p class="hint">Only for Kai's family &mdash; sign-in accounts are created manually in the Firebase Console, there's no public sign-up here.</p>
+    <form id="loginForm">
+      <div class="form-field">
+        <label for="loginEmail">Email</label>
+        <input type="email" id="loginEmail" required autocomplete="username" />
+      </div>
+      <div class="form-field">
+        <label for="loginPassword">Password</label>
+        <input type="password" id="loginPassword" required autocomplete="current-password" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" data-close="loginModal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Sign In</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Inventory Item Modal -->
+<div class="modal-overlay" id="inventoryModal">
+  <div class="modal">
+    <button class="modal-close" data-close="inventoryModal">&times;</button>
+    <h2 id="inventoryModalTitle">Add Shirt</h2>
+    <form id="inventoryForm">
+      <input type="hidden" id="inventoryId" />
+      <div class="form-row">
+        <div class="form-field">
+          <label for="invTeam">Team #</label>
+          <input type="text" id="invTeam" required />
+        </div>
+        <div class="form-field">
+          <label for="invName">Team Name</label>
+          <input type="text" id="invName" required />
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="invGroup">Collection</label>
+        <input type="text" id="invGroup" list="groupOptions" placeholder="e.g. Kai's Inventory Sheet, PNW Shirts&hellip;" required />
+        <datalist id="groupOptions"></datalist>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="invYear">Year</label>
+          <input type="text" id="invYear" />
+        </div>
+        <div class="form-field">
+          <label for="invSize">Size</label>
+          <input type="text" id="invSize" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="invType">Type</label>
+          <input type="text" id="invType" placeholder="T-Shirt, Hoodie, Hat&hellip;" />
+        </div>
+        <div class="form-field">
+          <label for="invColor">Color</label>
+          <input type="text" id="invColor" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="invStatus">Trade Status</label>
+          <select id="invStatus">
+            <option>Tradeable</option>
+            <option>Rare Trades</option>
+            <option>Special Trades</option>
+            <option>Size Swap</option>
+            <option>Not Tradeable</option>
+            <option>In Custody of Partner</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="invNam">NAM</label>
+          <input type="text" id="invNam" />
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="invNotes">Notes</label>
+        <textarea id="invNotes"></textarea>
+      </div>
+      <div class="form-field">
+        <label for="invImageFile">Photo</label>
+        <input type="file" id="invImageFile" accept="image/*" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-danger admin-only inline" id="inventoryDeleteBtn" style="display:none;">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-secondary" data-close="inventoryModal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="inventorySaveBtn">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Wishlist Item Modal -->
+<div class="modal-overlay" id="wishlistModal">
+  <div class="modal">
+    <button class="modal-close" data-close="wishlistModal">&times;</button>
+    <h2 id="wishlistModalTitle">Add Wishlist Item</h2>
+    <form id="wishlistForm">
+      <input type="hidden" id="wishlistId" />
+      <div class="form-row">
+        <div class="form-field">
+          <label for="wishTeam">Team #</label>
+          <input type="text" id="wishTeam" required />
+        </div>
+        <div class="form-field">
+          <label for="wishName">Team Name</label>
+          <input type="text" id="wishName" required />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="wishYear">Year</label>
+          <input type="text" id="wishYear" />
+        </div>
+        <div class="form-field">
+          <label for="wishSize">Size</label>
+          <input type="text" id="wishSize" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="wishType">Type</label>
+          <input type="text" id="wishType" />
+        </div>
+        <div class="form-field">
+          <label for="wishColor">Color</label>
+          <input type="text" id="wishColor" />
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="wishTrade">How Much Will I Trade?</label>
+        <input type="text" id="wishTrade" />
+      </div>
+      <div class="form-field">
+        <label for="wishNotes">Notes</label>
+        <textarea id="wishNotes"></textarea>
+      </div>
+      <div class="form-field">
+        <label for="wishImageFile">Photo (optional reference)</label>
+        <input type="file" id="wishImageFile" accept="image/*" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-danger admin-only inline" id="wishlistDeleteBtn" style="display:none;">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-secondary" data-close="wishlistModal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Trade Modal -->
+<div class="modal-overlay" id="tradeModal">
+  <div class="modal">
+    <button class="modal-close" data-close="tradeModal">&times;</button>
+    <h2 id="tradeModalTitle">Add Trade</h2>
+    <form id="tradeForm">
+      <input type="hidden" id="tradeId" />
+      <div class="form-row">
+        <div class="form-field">
+          <label for="tradeTeam">Team #</label>
+          <input type="text" id="tradeTeam" required />
+        </div>
+        <div class="form-field">
+          <label for="tradeWho">Who</label>
+          <input type="text" id="tradeWho" required />
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="tradeFor">Trading For (what Kai gets)</label>
+        <input type="text" id="tradeFor" />
+      </div>
+      <div class="form-field">
+        <label for="tradeAway">Trading Away (what Kai gives)</label>
+        <input type="text" id="tradeAway" />
+      </div>
+      <div class="form-field">
+        <label for="tradeTicket">Ticket #</label>
+        <input type="text" id="tradeTicket" />
+      </div>
+      <div class="form-check">
+        <input type="checkbox" id="tradeConfirmed" />
+        <label for="tradeConfirmed">Confirmed?</label>
+      </div>
+      <div class="form-check">
+        <input type="checkbox" id="tradeDone" />
+        <label for="tradeDone">Done?</label>
+      </div>
+      <div class="form-field">
+        <label for="tradeNotes">Notes</label>
+        <textarea id="tradeNotes"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-danger admin-only inline" id="tradeDeleteBtn" style="display:none;">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-secondary" data-close="tradeModal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Lightbox -->
+<div class="lightbox" id="lightbox">
+  <img id="lightboxImg" src="" alt="Shirt photo" />
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
