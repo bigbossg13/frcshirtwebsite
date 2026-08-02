@@ -32,6 +32,16 @@ These rules make the catalog publicly readable but only writable by signed-in us
 1. In Firebase console > **Firestore Database > Rules**, paste in the contents of [`firestore.rules`](firestore.rules) and click **Publish**.
 2. In Firebase console > **Storage > Rules**, paste in the contents of [`storage.rules`](storage.rules) and click **Publish**.
 
+`firebase.json`, `.firebaserc`, and `firestore.indexes.json` are also included so you can deploy the same rules from the Firebase CLI instead, if you'd rather not use the console:
+
+```
+npm install -g firebase-tools   # or use npx firebase-tools
+firebase login
+firebase deploy --only firestore:rules,storage:rules,auth
+```
+
+(This repo's own Claude Code sessions run in a sandbox whose network policy blocks `firebase login`, so this project was wired up via the Console instead — but there's nothing stopping you from running the CLI yourself locally.)
+
 ## 4. Deploy the site with GitHub Pages
 
 1. In this repo on GitHub, go to **Settings > Pages**.

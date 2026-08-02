@@ -3,6 +3,9 @@ rules_version = '2';
 // Anyone can read the collection (public shirt catalog).
 // Only a signed-in user (created manually by you in the Firebase Console —
 // there is no public sign-up form on the site) can add, edit, or delete items.
+// NOTE: this trusts ANY enabled sign-in method. Only Email/Password is enabled
+// for this project; enabling e.g. anonymous or Google sign-in later would also
+// grant public write access, so don't turn those on without revisiting this rule.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} {

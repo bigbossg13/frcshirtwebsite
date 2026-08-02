@@ -2,6 +2,7 @@ rules_version = '2';
 
 // Anyone can view shirt photos. Only a signed-in admin can upload/replace/delete them.
 // Uploads are capped at 10MB and must be images.
+// NOTE: this trusts ANY enabled sign-in method, same caveat as firestore.rules.
 service firebase.storage {
   match /b/{bucket}/o {
     match /shirt-images/{allPaths=**} {
