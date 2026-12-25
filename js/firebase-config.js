@@ -1,12 +1,12 @@
-// Fill this in with your own Firebase project's web app config.
-// Firebase Console -> Project settings -> General -> "Your apps" -> Web app -> SDK setup and configuration.
+// Firebase web app config, from Firebase Console -> Project settings -> Your apps.
 // This file is safe to commit: these values are public identifiers, not secrets.
 // Access control is enforced by firestore.rules, not by hiding this config.
 export const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID",
+  apiKey: "AIzaSyAS22plD5AcizpOZEq3SL2i3jS8DO5F2bQ",
+  authDomain: "frc-shirts.firebaseapp.com",
+  projectId: "frc-shirts",
+  storageBucket: "frc-shirts.firebasestorage.app",
+  messagingSenderId: "966338034543",
+  appId: "1:966338034543:web:3c82a50f3bced80ca7069a",
+  measurementId: "G-E0KJQKDB3N",
 };
