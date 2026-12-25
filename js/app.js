@@ -63,6 +63,34 @@ function statusBadgeClass(status) {
   return 'badge-other';
 }
 
+function photoCellHTML(item, emptyLabel = 'No photo yet') {
+  return item.imageUrl
+    ? `<img src="${escapeHtml(item.imageUrl)}" class="lightbox-trigger" data-full="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)} shirt">`
+    : `<div class="no-photo">${emptyLabel}</div>`;
+}
+
+/* ---------- declarative form <-> record field maps ---------- */
+// Each entry is [elementId, dataKey]. Checkbox inputs are detected from the DOM.
+function getFormValues(fieldMap) {
+  const data = {};
+  fieldMap.forEach(([elId, key]) => {
+    const el = $(elId);
+    data[key] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  });
+  return data;
+}
+
+function setFormValues(fieldMap, item, defaults = {}) {
+  fieldMap.forEach(([elId, key]) => {
+    const el = $(elId);
+    if (el.type === 'checkbox') {
+      el.checked = !!item?.[key];
+    } else {
+      el.value = item?.[key] ?? defaults[key] ?? '';
+    }
+  });
+}
+
 /* ---------- toast ---------- */
 let toastTimer;
 function showToast(msg, isError = false) {
@@ -87,7 +115,7 @@ document.querySelectorAll('.modal-overlay').forEach((overlay) => {
   });
 });
 
-/* ---------- lightbox ---------- */
+/* ---------- lightbox (shared by every card grid) ---------- */
 function openLightbox(url) {
   $('lightboxImg').src = url;
   $('lightbox').classList.add('open');
@@ -95,6 +123,10 @@ function openLightbox(url) {
 $('lightbox').addEventListener('click', () => {
   $('lightbox').classList.remove('open');
   $('lightboxImg').src = '';
+});
+document.addEventListener('click', (e) => {
+  const img = e.target.closest('.lightbox-trigger');
+  if (img) openLightbox(img.dataset.full);
 });
 
 /* ---------- tabs ---------- */
@@ -168,7 +200,7 @@ $('importSeedBtn').addEventListener('click', async () => {
   }
 });
 
-/* ---------- image upload helper ---------- */
+/* ---------- shared record save/delete (inventory, wishlist, trades) ---------- */
 async function uploadImage(kind, id, file) {
   const path = `shirt-images/${kind}/${id}/${Date.now()}-${file.name}`;
   const storageRef = ref(storage, path);
@@ -176,9 +208,53 @@ async function uploadImage(kind, id, file) {
   return getDownloadURL(storageRef);
 }
 
+// Builds/updates a Firestore doc from a form's field map, with an optional photo upload.
+async function saveRecord({
+  collectionName, idElId, fields, fileElId, imageKind, modalId, successMsg,
+}) {
+  const id = $(idElId).value;
+  const data = getFormValues(fields);
+  let docId = id;
+  if (id) {
+    await updateDoc(doc(db, collectionName, id), data);
+  } else {
+    const extra = fileElId ? { imageUrl: null } : {};
+    const newRef = await addDoc(collection(db, collectionName), { ...data, ...extra, createdAt: serverTimestamp() });
+    docId = newRef.id;
+  }
+  const file = fileElId ? $(fileElId).files[0] : null;
+  if (file) {
+    const imageUrl = await uploadImage(imageKind, docId, file);
+    await updateDoc(doc(db, collectionName, docId), { imageUrl });
+  }
+  closeModal(modalId);
+  showToast(successMsg);
+}
+
+async function deleteRecord({
+  collectionName, idElId, modalId, confirmMsg, successMsg,
+}) {
+  const id = $(idElId).value;
+  if (!id || !confirm(confirmMsg)) return;
+  try {
+    await deleteDoc(doc(db, collectionName, id));
+    closeModal(modalId);
+    showToast(successMsg);
+  } catch (err) {
+    showToast(`Delete failed: ${err.message}`, true);
+  }
+}
+
 /* =====================================================================
    INVENTORY
    ===================================================================== */
+
+const INVENTORY_FIELDS = [
+  ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'],
+  ['invYear', 'year'], ['invSize', 'size'], ['invType', 'type'],
+  ['invColor', 'color'], ['invStatus', 'status'], ['invNam', 'nam'],
+  ['invNotes', 'notes'],
+];
 
 const inventorySearchEl = $('inventorySearch');
 const inventoryGroupFilterEl = $('inventoryGroupFilter');
@@ -209,12 +285,9 @@ function populateInventoryFilterOptions() {
 }
 
 function inventoryCardHTML(item) {
-  const photo = item.imageUrl
-    ? `<img src="${escapeHtml(item.imageUrl)}" class="lightbox-trigger" data-full="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)} shirt">`
-    : `<div class="no-photo">No photo yet</div>`;
   return `
     <div class="card" data-id="${item.id}">
-      <div class="card-photo">${photo}</div>
+      <div class="card-photo">${photoCellHTML(item, 'No photo yet')}</div>
       <div class="card-body">
         <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
@@ -264,9 +337,7 @@ function renderInventory() {
 
 inventoryContainerEl.addEventListener('click', (e) => {
   const editBtn = e.target.closest('[data-edit-inventory]');
-  if (editBtn) { openInventoryModal(editBtn.dataset.editInventory); return; }
-  const img = e.target.closest('.lightbox-trigger');
-  if (img) openLightbox(img.dataset.full);
+  if (editBtn) openInventoryModal(editBtn.dataset.editInventory);
 });
 
 $('addInventoryBtn').addEventListener('click', () => openInventoryModal(null));
@@ -277,67 +348,37 @@ function openInventoryModal(id) {
   $('inventoryId').value = id || '';
   $('inventoryModalTitle').textContent = id ? 'Edit Shirt' : 'Add Shirt';
   $('inventoryDeleteBtn').style.display = id ? '' : 'none';
-
-  $('invTeam').value = item?.team || '';
-  $('invName').value = item?.name || '';
-  $('invGroup').value = item?.group || inventoryGroupFilterEl.value || "Kai's Inventory Sheet";
-  $('invYear').value = item?.year || '';
-  $('invSize').value = item?.size || '';
-  $('invType').value = item?.type || '';
-  $('invColor').value = item?.color || '';
-  $('invStatus').value = item?.status || 'Tradeable';
-  $('invNam').value = item?.nam || '';
-  $('invNotes').value = item?.notes || '';
-
+  setFormValues(INVENTORY_FIELDS, item, {
+    group: inventoryGroupFilterEl.value || "Kai's Inventory Sheet",
+    status: 'Tradeable',
+  });
   openModal('inventoryModal');
 }
 
 $('inventoryForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const id = $('inventoryId').value;
-  const data = {
-    team: $('invTeam').value.trim(),
-    name: $('invName').value.trim(),
-    group: $('invGroup').value.trim(),
-    year: $('invYear').value.trim(),
-    size: $('invSize').value.trim(),
-    type: $('invType').value.trim(),
-    color: $('invColor').value.trim(),
-    status: $('invStatus').value,
-    nam: $('invNam').value.trim(),
-    notes: $('invNotes').value.trim(),
-  };
   try {
-    let docId = id;
-    if (id) {
-      await updateDoc(doc(db, 'inventory', id), data);
-    } else {
-      const newRef = await addDoc(collection(db, 'inventory'), { ...data, imageUrl: null, createdAt: serverTimestamp() });
-      docId = newRef.id;
-    }
-    const file = $('invImageFile').files[0];
-    if (file) {
-      const imageUrl = await uploadImage('inventory', docId, file);
-      await updateDoc(doc(db, 'inventory', docId), { imageUrl });
-    }
-    closeModal('inventoryModal');
-    showToast('Shirt saved!');
+    await saveRecord({
+      collectionName: 'inventory',
+      idElId: 'inventoryId',
+      fields: INVENTORY_FIELDS,
+      fileElId: 'invImageFile',
+      imageKind: 'inventory',
+      modalId: 'inventoryModal',
+      successMsg: 'Shirt saved!',
+    });
   } catch (err) {
     showToast(`Save failed: ${err.message}`, true);
   }
 });
 
-$('inventoryDeleteBtn').addEventListener('click', async () => {
-  const id = $('inventoryId').value;
-  if (!id || !confirm('Delete this shirt from the inventory?')) return;
-  try {
-    await deleteDoc(doc(db, 'inventory', id));
-    closeModal('inventoryModal');
-    showToast('Shirt deleted');
-  } catch (err) {
-    showToast(`Delete failed: ${err.message}`, true);
-  }
-});
+$('inventoryDeleteBtn').addEventListener('click', () => deleteRecord({
+  collectionName: 'inventory',
+  idElId: 'inventoryId',
+  modalId: 'inventoryModal',
+  confirmMsg: 'Delete this shirt from the inventory?',
+  successMsg: 'Shirt deleted',
+}));
 
 onSnapshot(collection(db, 'inventory'), (snap) => {
   inventoryItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -349,17 +390,20 @@ onSnapshot(collection(db, 'inventory'), (snap) => {
    WISHLIST
    ===================================================================== */
 
+const WISHLIST_FIELDS = [
+  ['wishTeam', 'team'], ['wishName', 'name'], ['wishYear', 'year'],
+  ['wishSize', 'size'], ['wishType', 'type'], ['wishColor', 'color'],
+  ['wishTrade', 'trade'], ['wishNotes', 'notes'],
+];
+
 const wishlistSearchEl = $('wishlistSearch');
 const wishlistGridEl = $('wishlistGrid');
 wishlistSearchEl.addEventListener('input', renderWishlist);
 
 function wishlistCardHTML(item) {
-  const photo = item.imageUrl
-    ? `<img src="${escapeHtml(item.imageUrl)}" class="lightbox-trigger" data-full="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)} shirt">`
-    : `<div class="no-photo">No photo</div>`;
   return `
     <div class="card" data-id="${item.id}">
-      <div class="card-photo">${photo}</div>
+      <div class="card-photo">${photoCellHTML(item, 'No photo')}</div>
       <div class="card-body">
         <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
@@ -387,9 +431,7 @@ function renderWishlist() {
 
 wishlistGridEl.addEventListener('click', (e) => {
   const editBtn = e.target.closest('[data-edit-wishlist]');
-  if (editBtn) { openWishlistModal(editBtn.dataset.editWishlist); return; }
-  const img = e.target.closest('.lightbox-trigger');
-  if (img) openLightbox(img.dataset.full);
+  if (editBtn) openWishlistModal(editBtn.dataset.editWishlist);
 });
 
 $('addWishlistBtn').addEventListener('click', () => openWishlistModal(null));
@@ -400,63 +442,34 @@ function openWishlistModal(id) {
   $('wishlistId').value = id || '';
   $('wishlistModalTitle').textContent = id ? 'Edit Wishlist Item' : 'Add Wishlist Item';
   $('wishlistDeleteBtn').style.display = id ? '' : 'none';
-
-  $('wishTeam').value = item?.team || '';
-  $('wishName').value = item?.name || '';
-  $('wishYear').value = item?.year || '';
-  $('wishSize').value = item?.size || '';
-  $('wishType').value = item?.type || '';
-  $('wishColor').value = item?.color || '';
-  $('wishTrade').value = item?.trade || '';
-  $('wishNotes').value = item?.notes || '';
-
+  setFormValues(WISHLIST_FIELDS, item);
   openModal('wishlistModal');
 }
 
 $('wishlistForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const id = $('wishlistId').value;
-  const data = {
-    team: $('wishTeam').value.trim(),
-    name: $('wishName').value.trim(),
-    year: $('wishYear').value.trim(),
-    size: $('wishSize').value.trim(),
-    type: $('wishType').value.trim(),
-    color: $('wishColor').value.trim(),
-    trade: $('wishTrade').value.trim(),
-    notes: $('wishNotes').value.trim(),
-  };
   try {
-    let docId = id;
-    if (id) {
-      await updateDoc(doc(db, 'wishlist', id), data);
-    } else {
-      const newRef = await addDoc(collection(db, 'wishlist'), { ...data, imageUrl: null, createdAt: serverTimestamp() });
-      docId = newRef.id;
-    }
-    const file = $('wishImageFile').files[0];
-    if (file) {
-      const imageUrl = await uploadImage('wishlist', docId, file);
-      await updateDoc(doc(db, 'wishlist', docId), { imageUrl });
-    }
-    closeModal('wishlistModal');
-    showToast('Wishlist item saved!');
+    await saveRecord({
+      collectionName: 'wishlist',
+      idElId: 'wishlistId',
+      fields: WISHLIST_FIELDS,
+      fileElId: 'wishImageFile',
+      imageKind: 'wishlist',
+      modalId: 'wishlistModal',
+      successMsg: 'Wishlist item saved!',
+    });
   } catch (err) {
     showToast(`Save failed: ${err.message}`, true);
   }
 });
 
-$('wishlistDeleteBtn').addEventListener('click', async () => {
-  const id = $('wishlistId').value;
-  if (!id || !confirm('Delete this wishlist item?')) return;
-  try {
-    await deleteDoc(doc(db, 'wishlist', id));
-    closeModal('wishlistModal');
-    showToast('Wishlist item deleted');
-  } catch (err) {
-    showToast(`Delete failed: ${err.message}`, true);
-  }
-});
+$('wishlistDeleteBtn').addEventListener('click', () => deleteRecord({
+  collectionName: 'wishlist',
+  idElId: 'wishlistId',
+  modalId: 'wishlistModal',
+  confirmMsg: 'Delete this wishlist item?',
+  successMsg: 'Wishlist item deleted',
+}));
 
 onSnapshot(collection(db, 'wishlist'), (snap) => {
   wishlistItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -466,6 +479,12 @@ onSnapshot(collection(db, 'wishlist'), (snap) => {
 /* =====================================================================
    PENDING TRADES
    ===================================================================== */
+
+const TRADE_FIELDS = [
+  ['tradeTeam', 'team'], ['tradeWho', 'who'], ['tradeFor', 'tradingFor'],
+  ['tradeAway', 'trading'], ['tradeTicket', 'ticket'], ['tradeNotes', 'notes'],
+  ['tradeConfirmed', 'confirmed'], ['tradeDone', 'done'],
+];
 
 const tradesBodyEl = $('tradesBody');
 
@@ -510,56 +529,33 @@ function openTradeModal(id) {
   $('tradeId').value = id || '';
   $('tradeModalTitle').textContent = id ? 'Edit Trade' : 'Add Trade';
   $('tradeDeleteBtn').style.display = id ? '' : 'none';
-
-  $('tradeTeam').value = item?.team || '';
-  $('tradeWho').value = item?.who || '';
-  $('tradeFor').value = item?.tradingFor || '';
-  $('tradeAway').value = item?.trading || '';
-  $('tradeTicket').value = item?.ticket || '';
-  $('tradeConfirmed').checked = !!item?.confirmed;
-  $('tradeDone').checked = !!item?.done;
-  $('tradeNotes').value = item?.notes || '';
-
+  setFormValues(TRADE_FIELDS, item);
   openModal('tradeModal');
 }
 
 $('tradeForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const id = $('tradeId').value;
-  const data = {
-    team: $('tradeTeam').value.trim(),
-    who: $('tradeWho').value.trim(),
-    tradingFor: $('tradeFor').value.trim(),
-    trading: $('tradeAway').value.trim(),
-    ticket: $('tradeTicket').value.trim(),
-    confirmed: $('tradeConfirmed').checked,
-    done: $('tradeDone').checked,
-    notes: $('tradeNotes').value.trim(),
-  };
   try {
-    if (id) {
-      await updateDoc(doc(db, 'trades', id), data);
-    } else {
-      await addDoc(collection(db, 'trades'), { ...data, createdAt: serverTimestamp() });
-    }
-    closeModal('tradeModal');
-    showToast('Trade saved!');
+    await saveRecord({
+      collectionName: 'trades',
+      idElId: 'tradeId',
+      fields: TRADE_FIELDS,
+      fileElId: null,
+      modalId: 'tradeModal',
+      successMsg: 'Trade saved!',
+    });
   } catch (err) {
     showToast(`Save failed: ${err.message}`, true);
   }
 });
 
-$('tradeDeleteBtn').addEventListener('click', async () => {
-  const id = $('tradeId').value;
-  if (!id || !confirm('Delete this trade?')) return;
-  try {
-    await deleteDoc(doc(db, 'trades', id));
-    closeModal('tradeModal');
-    showToast('Trade deleted');
-  } catch (err) {
-    showToast(`Delete failed: ${err.message}`, true);
-  }
-});
+$('tradeDeleteBtn').addEventListener('click', () => deleteRecord({
+  collectionName: 'trades',
+  idElId: 'tradeId',
+  modalId: 'tradeModal',
+  confirmMsg: 'Delete this trade?',
+  successMsg: 'Trade deleted',
+}));
 
 onSnapshot(collection(db, 'trades'), (snap) => {
   tradeItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
