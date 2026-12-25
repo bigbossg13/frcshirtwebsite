@@ -1,0 +1,15 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "authorizedDomains": [
+      "localhost",
+      "bigbossg13.github.io"
+    ],
+    "providers": {
+      "emailPassword": true
+    }
+  }
+}

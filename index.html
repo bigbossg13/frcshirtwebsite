@@ -4,6 +4,11 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Kai's FRC Shirt Collection</title>
+<script>
+  // Runs before first paint so dark mode doesn't flash white.
+  document.documentElement.dataset.theme = localStorage.getItem('theme')
+    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
 <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -15,6 +20,7 @@
   </div>
   <div class="header-actions">
     <button id="importSeedBtn" class="btn btn-secondary admin-only inline" style="display:none;">Import Sheet Data</button>
+    <button id="themeBtn" class="btn btn-ghost">Dark mode</button>
     <button id="loginBtn" class="btn btn-ghost">Admin Sign In</button>
     <button id="logoutBtn" class="btn btn-ghost" style="display:none;">Sign Out</button>
   </div>
@@ -23,7 +29,7 @@
 <nav class="tabs">
   <button class="tab-btn active" data-tab="inventory">Inventory</button>
   <button class="tab-btn" data-tab="wishlist">Wishlist</button>
-  <button class="tab-btn" data-tab="trades">Pending Trades</button>
+  <button class="tab-btn" data-tab="trades">Trades</button>
 </nav>
 
 <main>
@@ -31,15 +37,21 @@
   <!-- INVENTORY -->
   <section id="tab-inventory" class="tab-panel active">
     <div class="toolbar">
-      <input type="text" id="inventorySearch" placeholder="Search team #, name, or notes&hellip;" />
-      <select id="inventoryGroupFilter">
+      <input type="text" id="inventorySearch" aria-label="Search inventory" placeholder="Search team #, name, or notes&hellip;" />
+      <select id="inventoryGroupFilter" aria-label="Filter by collection">
         <option value="">All collections</option>
       </select>
-      <select id="inventoryStatusFilter">
+      <select id="inventoryStatusFilter" aria-label="Filter by status">
         <option value="">All statuses</option>
+      </select>
+      <select id="inventorySort" aria-label="Sort by">
+        <option value="team">Sort: team #</option>
+        <option value="name">Sort: name</option>
+        <option value="newest">Sort: newest added</option>
       </select>
       <span class="spacer"></span>
       <span class="count-pill" id="inventoryCount">0 items</span>
+      <button id="exportCsvBtn" class="btn btn-secondary">Export CSV</button>
       <button id="addInventoryBtn" class="btn btn-primary admin-only inline">+ Add Shirt</button>
     </div>
     <div id="inventoryContainer"></div>
@@ -49,7 +61,12 @@
   <section id="tab-wishlist" class="tab-panel">
     <p class="hint">Items Kai is actively looking to trade for.</p>
     <div class="toolbar">
-      <input type="text" id="wishlistSearch" placeholder="Search team #, name, or notes&hellip;" />
+      <input type="text" id="wishlistSearch" aria-label="Search wishlist" placeholder="Search team #, name, or notes&hellip;" />
+      <select id="wishlistSort" aria-label="Sort by">
+        <option value="team">Sort: team #</option>
+        <option value="name">Sort: name</option>
+        <option value="newest">Sort: newest added</option>
+      </select>
       <span class="spacer"></span>
       <span class="count-pill" id="wishlistCount">0 items</span>
       <button id="addWishlistBtn" class="btn btn-primary admin-only inline">+ Add Wishlist Item</button>
@@ -64,7 +81,7 @@
       <span class="spacer"></span>
       <button id="addTradeBtn" class="btn btn-primary admin-only inline">+ Add Trade</button>
     </div>
-    <div style="overflow-x:auto;">
+    <div class="table-scroll">
       <table class="trades-table">
         <thead>
           <tr>
@@ -74,12 +91,29 @@
             <th>Trading Away</th>
             <th>Ticket #</th>
             <th>Confirmed?</th>
-            <th>Done?</th>
             <th>Notes</th>
             <th class="admin-only">Actions</th>
           </tr>
         </thead>
         <tbody id="tradesBody"></tbody>
+      </table>
+    </div>
+
+    <h2 class="group-heading">Trade History</h2>
+    <div class="table-scroll">
+      <table class="trades-table">
+        <thead>
+          <tr>
+            <th>Finished</th>
+            <th>Team #</th>
+            <th>Who</th>
+            <th>Got</th>
+            <th>Gave</th>
+            <th>Notes</th>
+            <th class="admin-only">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
       </table>
     </div>
   </section>
@@ -93,7 +127,7 @@
   <div class="modal">
     <button class="modal-close" data-close="loginModal">&times;</button>
     <h2>Admin Sign In</h2>
-    <p class="hint">Only for Kai's family &mdash; sign-in accounts are created manually in the Firebase Console, there's no public sign-up here.</p>
+    <p class="hint">Only for Kai's family &mdash; admin accounts are set up in the Firebase Console.</p>
     <form id="loginForm">
       <div class="form-field">
         <label for="loginEmail">Email</label>
@@ -175,14 +209,15 @@
         <textarea id="invNotes"></textarea>
       </div>
       <div class="form-field">
-        <label for="invImageFile">Photo</label>
-        <input type="file" id="invImageFile" accept="image/*" />
+        <label for="invPhotos">Photos (up to 6)</label>
+        <div class="photo-tiles"></div>
+        <input type="file" id="invPhotos" class="photo-input" accept="image/*" multiple />
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-danger admin-only inline" id="inventoryDeleteBtn" style="display:none;">Delete</button>
         <span class="spacer"></span>
         <button type="button" class="btn btn-secondary" data-close="inventoryModal">Cancel</button>
-        <button type="submit" class="btn btn-primary" id="inventorySaveBtn">Save</button>
+        <button type="submit" class="btn btn-primary">Save</button>
       </div>
     </form>
   </div>
@@ -234,8 +269,9 @@
         <textarea id="wishNotes"></textarea>
       </div>
       <div class="form-field">
-        <label for="wishImageFile">Photo (optional reference)</label>
-        <input type="file" id="wishImageFile" accept="image/*" />
+        <label for="wishPhotos">Photos (up to 6)</label>
+        <div class="photo-tiles"></div>
+        <input type="file" id="wishPhotos" class="photo-input" accept="image/*" multiple />
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-danger admin-only inline" id="wishlistDeleteBtn" style="display:none;">Delete</button>
@@ -280,10 +316,6 @@
         <input type="checkbox" id="tradeConfirmed" />
         <label for="tradeConfirmed">Confirmed?</label>
       </div>
-      <div class="form-check">
-        <input type="checkbox" id="tradeDone" />
-        <label for="tradeDone">Done?</label>
-      </div>
       <div class="form-field">
         <label for="tradeNotes">Notes</label>
         <textarea id="tradeNotes"></textarea>
@@ -300,10 +332,13 @@
 
 <!-- Lightbox -->
 <div class="lightbox" id="lightbox">
-  <img id="lightboxImg" src="" alt="Shirt photo" />
+  <button type="button" id="lightboxPrev" class="lightbox-nav" aria-label="Previous photo">&lsaquo;</button>
+  <img id="lightboxImg" alt="Shirt photo" />
+  <button type="button" id="lightboxNext" class="lightbox-nav" aria-label="Next photo">&rsaquo;</button>
+  <span id="lightboxCount" class="lightbox-count"></span>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <script type="module" src="js/app.js"></script>
 </body>

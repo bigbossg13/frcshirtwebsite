@@ -1,17 +1,16 @@
 import { firebaseConfig } from './firebase-config.js';
 import { seedInventory, seedWishlist, seedTrades } from './seed-data.js';
+import { compressPhoto, makeThumb } from './images.js';
+import { escapeHtml, isNew, offerText, sortItems, toCsv } from './utils.js';
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc,
+  getFirestore, collection, onSnapshot, getDoc, updateDoc, doc,
   writeBatch, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import {
-  getStorage, ref, uploadBytes, getDownloadURL,
-} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
 
 if (firebaseConfig.apiKey === 'YOUR_API_KEY') {
   document.body.innerHTML = `
@@ -27,7 +26,6 @@ if (firebaseConfig.apiKey === 'YOUR_API_KEY') {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
-const storage = getStorage(app);
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,13 +41,6 @@ const groupSortKey = (g) => {
   return idx === -1 ? 999 : idx;
 };
 
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str).replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
 function metaLine(parts) {
   return parts.filter(Boolean).map(escapeHtml).join(' &middot; ');
 }
@@ -63,6 +54,45 @@ function statusBadgeClass(status) {
   return 'badge-other';
 }
 
+function photoCellHTML(item) {
+  if (!item.thumb) return '<div class="no-photo">No photo yet</div>';
+  const count = item.photoIds.length;
+  return `
+    <button type="button" class="photo-btn" data-photo-ids="${escapeHtml(item.photoIds.join(','))}" aria-label="View photos of ${escapeHtml(item.name)}">
+      <img src="${escapeHtml(item.thumb)}" alt="${escapeHtml(item.name)} ${escapeHtml(item.type)}">
+      ${count > 1 ? `<span class="photo-count">${count} photos</span>` : ''}
+    </button>`;
+}
+
+const newBadgeHTML = (item) => (isNew(item) ? '<span class="badge badge-new">New</span>' : '');
+const countLabel = (n) => `${n} item${n === 1 ? '' : 's'}`;
+
+function matchesSearch(item, search) {
+  return `${item.team} ${item.name} ${item.notes || ''}`.toLowerCase().includes(search.trim().toLowerCase());
+}
+
+/* ---------- declarative form <-> record field maps ---------- */
+// Each entry is [elementId, dataKey]. Checkbox inputs are detected from the DOM.
+function getFormValues(fieldMap) {
+  const data = {};
+  fieldMap.forEach(([elId, key]) => {
+    const el = $(elId);
+    data[key] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  });
+  return data;
+}
+
+function setFormValues(fieldMap, item, defaults = {}) {
+  fieldMap.forEach(([elId, key]) => {
+    const el = $(elId);
+    if (el.type === 'checkbox') {
+      el.checked = !!item?.[key];
+    } else {
+      el.value = item?.[key] ?? defaults[key] ?? '';
+    }
+  });
+}
+
 /* ---------- toast ---------- */
 let toastTimer;
 function showToast(msg, isError = false) {
@@ -71,7 +101,7 @@ function showToast(msg, isError = false) {
   t.classList.toggle('error', !!isError);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3000);
+  toastTimer = setTimeout(() => t.classList.remove('show'), isError ? 10000 : 3000);
 }
 
 /* ---------- modals ---------- */
@@ -87,15 +117,156 @@ document.querySelectorAll('.modal-overlay').forEach((overlay) => {
   });
 });
 
-/* ---------- lightbox ---------- */
-function openLightbox(url) {
-  $('lightboxImg').src = url;
-  $('lightbox').classList.add('open');
-}
-$('lightbox').addEventListener('click', () => {
-  $('lightbox').classList.remove('open');
-  $('lightboxImg').src = '';
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-overlay.open, .lightbox.open').forEach((el) => closeModal(el.id));
+  }
+  if ($('lightbox').classList.contains('open')) {
+    if (e.key === 'ArrowLeft') stepLightbox(-1);
+    if (e.key === 'ArrowRight') stepLightbox(1);
+  }
 });
+
+/* ---------- theme ---------- */
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $('themeBtn').textContent = theme === 'dark' ? 'Light mode' : 'Dark mode';
+}
+applyTheme(document.documentElement.dataset.theme);
+$('themeBtn').addEventListener('click', () => {
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('theme', theme);
+  applyTheme(theme);
+});
+
+/* ---------- photos ---------- */
+// Full-size photos live in their own collection so the catalog only downloads thumbnails.
+const photoCache = new Map();
+function loadPhoto(id) {
+  if (!photoCache.has(id)) {
+    const request = getDoc(doc(db, 'photos', id)).then((snap) => {
+      if (!snap.exists()) throw new Error('that photo no longer exists');
+      return snap.data().data;
+    });
+    request.catch(() => photoCache.delete(id));
+    photoCache.set(id, request);
+  }
+  return photoCache.get(id);
+}
+
+let lightboxIds = [];
+let lightboxIndex = 0;
+
+async function showLightboxPhoto() {
+  const id = lightboxIds[lightboxIndex];
+  const multiple = lightboxIds.length > 1;
+  $('lightboxImg').removeAttribute('src');
+  $('lightboxPrev').hidden = !multiple;
+  $('lightboxNext').hidden = !multiple;
+  $('lightboxCount').textContent = multiple ? `${lightboxIndex + 1} / ${lightboxIds.length}` : '';
+  try {
+    const data = await loadPhoto(id);
+    if (id === lightboxIds[lightboxIndex]) $('lightboxImg').src = data;
+  } catch (err) {
+    showToast(`Couldn't load photo: ${err.message}`, true);
+  }
+}
+
+function stepLightbox(step) {
+  lightboxIndex = (lightboxIndex + step + lightboxIds.length) % lightboxIds.length;
+  showLightboxPhoto();
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.photo-btn');
+  if (!btn) return;
+  lightboxIds = btn.dataset.photoIds.split(',');
+  lightboxIndex = 0;
+  openModal('lightbox');
+  showLightboxPhoto();
+});
+$('lightboxPrev').addEventListener('click', () => stepLightbox(-1));
+$('lightboxNext').addEventListener('click', () => stepLightbox(1));
+$('lightbox').addEventListener('click', (e) => {
+  if (!e.target.closest('.lightbox-nav')) closeModal('lightbox');
+});
+
+// Photos in the open edit form: saved ones have an id, newly picked ones don't yet.
+const MAX_PHOTOS = 6;
+let photoDraft = [];
+let savedPhotoIds = [];
+
+function renderPhotoDraft() {
+  const html = photoDraft.map((photo, i) => `
+    <div class="photo-tile">
+      ${photo.data ? `<img src="${escapeHtml(photo.data)}" alt="Photo ${i + 1}">` : '<span class="hint">Loading&hellip;</span>'}
+      <div class="photo-tile-actions">
+        ${i === 0 ? '<span class="badge badge-other">Cover</span>' : `<button type="button" class="btn btn-secondary btn-small" data-cover-photo="${i}">Make cover</button>`}
+        <button type="button" class="btn btn-secondary btn-small" data-remove-photo="${i}" aria-label="Remove photo ${i + 1}">Remove</button>
+      </div>
+    </div>`).join('');
+  document.querySelectorAll('.photo-tiles').forEach((el) => { el.innerHTML = html; });
+}
+
+function startPhotoDraft(item) {
+  savedPhotoIds = item?.photoIds ?? [];
+  photoDraft = savedPhotoIds.map((id) => ({ id }));
+  renderPhotoDraft();
+  photoDraft.forEach(async (photo) => {
+    try {
+      photo.data = await loadPhoto(photo.id);
+      renderPhotoDraft();
+    } catch (err) {
+      showToast(`Couldn't load photo: ${err.message}`, true);
+    }
+  });
+}
+
+document.querySelectorAll('.photo-input').forEach((input) => {
+  input.addEventListener('change', async () => {
+    const files = [...input.files];
+    const draft = photoDraft;
+    const saveBtn = input.form.querySelector('[type="submit"]');
+    input.value = '';
+    saveBtn.disabled = true;
+    try {
+      for (const file of files) {
+        if (draft.length >= MAX_PHOTOS) throw new Error(`Each item can have up to ${MAX_PHOTOS} photos.`);
+        draft.push({ data: await compressPhoto(file) });
+        renderPhotoDraft();
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+});
+
+document.querySelectorAll('.photo-tiles').forEach((el) => {
+  el.addEventListener('click', (e) => {
+    const { removePhoto, coverPhoto } = e.target.dataset;
+    if (removePhoto) photoDraft.splice(Number(removePhoto), 1);
+    if (coverPhoto) photoDraft.unshift(...photoDraft.splice(Number(coverPhoto), 1));
+    if (removePhoto || coverPhoto) renderPhotoDraft();
+  });
+});
+
+// Adds the draft's photo writes to the batch and returns the fields to store on the item.
+async function stagePhotos(batch) {
+  const photoIds = photoDraft.map((photo) => {
+    if (photo.id) return photo.id;
+    const photoRef = doc(collection(db, 'photos'));
+    batch.set(photoRef, { data: photo.data });
+    return photoRef.id;
+  });
+  savedPhotoIds.filter((id) => !photoIds.includes(id))
+    .forEach((id) => batch.delete(doc(db, 'photos', id)));
+
+  const [cover] = photoDraft;
+  const thumb = cover ? await makeThumb(cover.data ?? await loadPhoto(cover.id)) : null;
+  return { photoIds, thumb };
+}
 
 /* ---------- tabs ---------- */
 document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -126,16 +297,32 @@ $('loginForm').addEventListener('submit', (e) => {
     .catch((err) => showToast(`Sign in failed: ${err.message}`, true));
 });
 
-onAuthStateChanged(auth, (user) => {
-  isAdmin = !!user;
+onAuthStateChanged(auth, async (user) => {
+  let admin = false;
+  if (user) {
+    try {
+      admin = (await getDoc(doc(db, 'admins', user.uid))).exists();
+      if (!admin) {
+        showToast(`This account isn't an admin. Its UID is ${user.uid} (see step 4 of the README).`, true);
+      }
+    } catch (err) {
+      showToast(`Couldn't check admin access: ${err.message}`, true);
+    }
+  }
+  if (auth.currentUser !== user) return; // signed out or switched accounts while checking
+  isAdmin = admin;
   document.body.classList.toggle('is-admin', isAdmin);
-  $('loginBtn').style.display = isAdmin ? 'none' : '';
-  $('logoutBtn').style.display = isAdmin ? '' : 'none';
+  $('loginBtn').style.display = user ? 'none' : '';
+  $('logoutBtn').style.display = user ? '' : 'none';
   refreshSeedButtonVisibility();
-  renderInventory();
-  renderWishlist();
-  renderTrades();
 });
+
+/* ---------- live data ---------- */
+function subscribe(collectionName, onItems) {
+  onSnapshot(collection(db, collectionName), (snap) => {
+    onItems(snap.docs.map((d) => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })));
+  }, (err) => showToast(`Couldn't load ${collectionName}: ${err.message}`, true));
+}
 
 /* ---------- one-time sheet import ---------- */
 function refreshSeedButtonVisibility() {
@@ -143,23 +330,19 @@ function refreshSeedButtonVisibility() {
 }
 
 onSnapshot(doc(db, 'meta', 'seedInfo'), (snap) => {
-  alreadySeeded = snap.exists() && !!snap.data().seeded;
+  alreadySeeded = snap.exists();
   refreshSeedButtonVisibility();
-});
+}, (err) => showToast(`Couldn't load setup info: ${err.message}`, true));
 
 $('importSeedBtn').addEventListener('click', async () => {
   if (!confirm('Import the original spreadsheet data into Inventory, Wishlist, and Pending Trades? This should only be done once.')) return;
   try {
     const batch = writeBatch(db);
-    seedInventory.forEach((item) => {
-      batch.set(doc(collection(db, 'inventory')), { ...item, imageUrl: null, createdAt: serverTimestamp() });
-    });
-    seedWishlist.forEach((item) => {
-      batch.set(doc(collection(db, 'wishlist')), { ...item, imageUrl: null, createdAt: serverTimestamp() });
-    });
-    seedTrades.forEach((item) => {
-      batch.set(doc(collection(db, 'trades')), { ...item, createdAt: serverTimestamp() });
-    });
+    // No createdAt: imported shirts aren't new, so they shouldn't get the "New" badge.
+    Object.entries({ inventory: seedInventory, wishlist: seedWishlist, trades: seedTrades })
+      .forEach(([name, items]) => {
+        items.forEach((item) => batch.set(doc(collection(db, name)), item));
+      });
     batch.set(doc(db, 'meta', 'seedInfo'), { seeded: true, seededAt: serverTimestamp() });
     await batch.commit();
     showToast('Sheet data imported!');
@@ -168,25 +351,68 @@ $('importSeedBtn').addEventListener('click', async () => {
   }
 });
 
-/* ---------- image upload helper ---------- */
-async function uploadImage(kind, id, file) {
-  const path = `shirt-images/${kind}/${id}/${Date.now()}-${file.name}`;
-  const storageRef = ref(storage, path);
-  await uploadBytes(storageRef, file);
-  return getDownloadURL(storageRef);
+/* ---------- shared record save/delete (inventory, wishlist, trades) ---------- */
+async function saveRecord({
+  collectionName, idElId, formId, fields, hasPhotos, modalId, successMsg,
+}) {
+  const saveBtn = $(formId).querySelector('[type="submit"]');
+  saveBtn.disabled = true;
+  try {
+    const id = $(idElId).value;
+    const batch = writeBatch(db);
+    const data = getFormValues(fields);
+    if (hasPhotos) Object.assign(data, await stagePhotos(batch));
+    if (id) {
+      batch.update(doc(db, collectionName, id), data);
+    } else {
+      batch.set(doc(collection(db, collectionName)), { ...data, createdAt: serverTimestamp() });
+    }
+    await batch.commit();
+    closeModal(modalId);
+    showToast(successMsg);
+  } catch (err) {
+    showToast(`Save failed: ${err.message}`, true);
+  } finally {
+    saveBtn.disabled = false;
+  }
+}
+
+async function deleteRecord({
+  collectionName, idElId, hasPhotos, modalId, confirmMsg, successMsg,
+}) {
+  const id = $(idElId).value;
+  if (!id || !confirm(confirmMsg)) return;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, collectionName, id));
+    if (hasPhotos) savedPhotoIds.forEach((photoId) => batch.delete(doc(db, 'photos', photoId)));
+    await batch.commit();
+    closeModal(modalId);
+    showToast(successMsg);
+  } catch (err) {
+    showToast(`Delete failed: ${err.message}`, true);
+  }
 }
 
 /* =====================================================================
    INVENTORY
    ===================================================================== */
 
+const INVENTORY_FIELDS = [
+  ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'],
+  ['invYear', 'year'], ['invSize', 'size'], ['invType', 'type'],
+  ['invColor', 'color'], ['invStatus', 'status'], ['invNam', 'nam'],
+  ['invNotes', 'notes'],
+];
+
 const inventorySearchEl = $('inventorySearch');
 const inventoryGroupFilterEl = $('inventoryGroupFilter');
 const inventoryStatusFilterEl = $('inventoryStatusFilter');
+const inventorySortEl = $('inventorySort');
 const inventoryContainerEl = $('inventoryContainer');
 
-[inventorySearchEl, inventoryGroupFilterEl, inventoryStatusFilterEl].forEach((el) => {
-  el.addEventListener('input', renderInventory);
+inventorySearchEl.addEventListener('input', renderInventory);
+[inventoryGroupFilterEl, inventoryStatusFilterEl, inventorySortEl].forEach((el) => {
   el.addEventListener('change', renderInventory);
 });
 
@@ -209,50 +435,52 @@ function populateInventoryFilterOptions() {
 }
 
 function inventoryCardHTML(item) {
-  const photo = item.imageUrl
-    ? `<img src="${escapeHtml(item.imageUrl)}" class="lightbox-trigger" data-full="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)} shirt">`
-    : `<div class="no-photo">No photo yet</div>`;
   return `
     <div class="card" data-id="${item.id}">
-      <div class="card-photo">${photo}</div>
+      <div class="card-photo">${photoCellHTML(item)}</div>
       <div class="card-body">
         <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
-        <span class="badge ${statusBadgeClass(item.status)}">${escapeHtml(item.status || 'Unknown')}</span>
+        <div class="badges">
+          <span class="badge ${statusBadgeClass(item.status)}">${escapeHtml(item.status || 'Unknown')}</span>
+          ${newBadgeHTML(item)}
+        </div>
         ${item.notes ? `<div class="card-notes">${escapeHtml(item.notes)}</div>` : ''}
         <div class="card-footer admin-only flex">
-          <button class="btn btn-secondary btn-small" data-edit-inventory="${item.id}">Edit / Photo</button>
+          <button class="btn btn-secondary btn-small" data-edit-inventory="${item.id}">Edit / Photos</button>
         </div>
       </div>
     </div>`;
 }
 
-function renderInventory() {
-  const search = inventorySearchEl.value.trim().toLowerCase();
+function visibleInventory() {
   const groupFilter = inventoryGroupFilterEl.value;
   const statusFilter = inventoryStatusFilterEl.value;
+  const filtered = inventoryItems.filter((item) => (!groupFilter || item.group === groupFilter)
+    && (!statusFilter || item.status === statusFilter)
+    && matchesSearch(item, inventorySearchEl.value));
+  return sortItems(filtered, inventorySortEl.value);
+}
 
-  const filtered = inventoryItems.filter((it) => {
-    if (groupFilter && it.group !== groupFilter) return false;
-    if (statusFilter && it.status !== statusFilter) return false;
-    if (search) {
-      const hay = `${it.team} ${it.name} ${it.notes || ''}`.toLowerCase();
-      if (!hay.includes(search)) return false;
-    }
-    return true;
-  });
+function renderInventory() {
+  const items = visibleInventory();
+  $('inventoryCount').textContent = countLabel(items.length);
 
-  $('inventoryCount').textContent = `${filtered.length} item${filtered.length === 1 ? '' : 's'}`;
-
-  if (filtered.length === 0) {
+  if (items.length === 0) {
     inventoryContainerEl.innerHTML = '<div class="empty-state">No shirts match your filters yet.</div>';
     return;
   }
 
+  // Newest-first is one flat list; splitting it by collection would bury new shirts.
+  if (inventorySortEl.value === 'newest') {
+    inventoryContainerEl.innerHTML = `<div class="grid">${items.map(inventoryCardHTML).join('')}</div>`;
+    return;
+  }
+
   const groups = {};
-  filtered.forEach((it) => {
-    const g = it.group || 'Other';
-    (groups[g] = groups[g] || []).push(it);
+  items.forEach((item) => {
+    const g = item.group || 'Other';
+    (groups[g] = groups[g] || []).push(item);
   });
   const groupNames = Object.keys(groups).sort((a, b) => groupSortKey(a) - groupSortKey(b) || a.localeCompare(b));
 
@@ -262,11 +490,19 @@ function renderInventory() {
   `).join('');
 }
 
+$('exportCsvBtn').addEventListener('click', () => {
+  // The byte-order mark makes Excel read the file as UTF-8.
+  const url = URL.createObjectURL(new Blob(['\uFEFF', toCsv(visibleInventory())], { type: 'text/csv' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `shirt-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+});
+
 inventoryContainerEl.addEventListener('click', (e) => {
   const editBtn = e.target.closest('[data-edit-inventory]');
-  if (editBtn) { openInventoryModal(editBtn.dataset.editInventory); return; }
-  const img = e.target.closest('.lightbox-trigger');
-  if (img) openLightbox(img.dataset.full);
+  if (editBtn) openInventoryModal(editBtn.dataset.editInventory);
 });
 
 $('addInventoryBtn').addEventListener('click', () => openInventoryModal(null));
@@ -277,70 +513,38 @@ function openInventoryModal(id) {
   $('inventoryId').value = id || '';
   $('inventoryModalTitle').textContent = id ? 'Edit Shirt' : 'Add Shirt';
   $('inventoryDeleteBtn').style.display = id ? '' : 'none';
-
-  $('invTeam').value = item?.team || '';
-  $('invName').value = item?.name || '';
-  $('invGroup').value = item?.group || inventoryGroupFilterEl.value || "Kai's Inventory Sheet";
-  $('invYear').value = item?.year || '';
-  $('invSize').value = item?.size || '';
-  $('invType').value = item?.type || '';
-  $('invColor').value = item?.color || '';
-  $('invStatus').value = item?.status || 'Tradeable';
-  $('invNam').value = item?.nam || '';
-  $('invNotes').value = item?.notes || '';
-
+  setFormValues(INVENTORY_FIELDS, item, {
+    group: inventoryGroupFilterEl.value || "Kai's Inventory Sheet",
+    status: 'Tradeable',
+  });
+  startPhotoDraft(item);
   openModal('inventoryModal');
 }
 
-$('inventoryForm').addEventListener('submit', async (e) => {
+$('inventoryForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const id = $('inventoryId').value;
-  const data = {
-    team: $('invTeam').value.trim(),
-    name: $('invName').value.trim(),
-    group: $('invGroup').value.trim(),
-    year: $('invYear').value.trim(),
-    size: $('invSize').value.trim(),
-    type: $('invType').value.trim(),
-    color: $('invColor').value.trim(),
-    status: $('invStatus').value,
-    nam: $('invNam').value.trim(),
-    notes: $('invNotes').value.trim(),
-  };
-  try {
-    let docId = id;
-    if (id) {
-      await updateDoc(doc(db, 'inventory', id), data);
-    } else {
-      const newRef = await addDoc(collection(db, 'inventory'), { ...data, imageUrl: null, createdAt: serverTimestamp() });
-      docId = newRef.id;
-    }
-    const file = $('invImageFile').files[0];
-    if (file) {
-      const imageUrl = await uploadImage('inventory', docId, file);
-      await updateDoc(doc(db, 'inventory', docId), { imageUrl });
-    }
-    closeModal('inventoryModal');
-    showToast('Shirt saved!');
-  } catch (err) {
-    showToast(`Save failed: ${err.message}`, true);
-  }
+  saveRecord({
+    collectionName: 'inventory',
+    idElId: 'inventoryId',
+    formId: 'inventoryForm',
+    fields: INVENTORY_FIELDS,
+    hasPhotos: true,
+    modalId: 'inventoryModal',
+    successMsg: 'Shirt saved!',
+  });
 });
 
-$('inventoryDeleteBtn').addEventListener('click', async () => {
-  const id = $('inventoryId').value;
-  if (!id || !confirm('Delete this shirt from the inventory?')) return;
-  try {
-    await deleteDoc(doc(db, 'inventory', id));
-    closeModal('inventoryModal');
-    showToast('Shirt deleted');
-  } catch (err) {
-    showToast(`Delete failed: ${err.message}`, true);
-  }
-});
+$('inventoryDeleteBtn').addEventListener('click', () => deleteRecord({
+  collectionName: 'inventory',
+  idElId: 'inventoryId',
+  hasPhotos: true,
+  modalId: 'inventoryModal',
+  confirmMsg: 'Delete this shirt from the inventory?',
+  successMsg: 'Shirt deleted',
+}));
 
-onSnapshot(collection(db, 'inventory'), (snap) => {
-  inventoryItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+subscribe('inventory', (items) => {
+  inventoryItems = items;
   populateInventoryFilterOptions();
   renderInventory();
 });
@@ -349,47 +553,60 @@ onSnapshot(collection(db, 'inventory'), (snap) => {
    WISHLIST
    ===================================================================== */
 
+const WISHLIST_FIELDS = [
+  ['wishTeam', 'team'], ['wishName', 'name'], ['wishYear', 'year'],
+  ['wishSize', 'size'], ['wishType', 'type'], ['wishColor', 'color'],
+  ['wishTrade', 'trade'], ['wishNotes', 'notes'],
+];
+
 const wishlistSearchEl = $('wishlistSearch');
 const wishlistGridEl = $('wishlistGrid');
+const wishlistSortEl = $('wishlistSort');
 wishlistSearchEl.addEventListener('input', renderWishlist);
+wishlistSortEl.addEventListener('change', renderWishlist);
 
 function wishlistCardHTML(item) {
-  const photo = item.imageUrl
-    ? `<img src="${escapeHtml(item.imageUrl)}" class="lightbox-trigger" data-full="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)} shirt">`
-    : `<div class="no-photo">No photo</div>`;
   return `
     <div class="card" data-id="${item.id}">
-      <div class="card-photo">${photo}</div>
+      <div class="card-photo">${photoCellHTML(item)}</div>
       <div class="card-body">
         <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
-        ${item.trade ? `<span class="badge badge-special">Will trade: ${escapeHtml(item.trade)}</span>` : ''}
+        <div class="badges">
+          ${item.trade ? `<span class="badge badge-special">Will trade: ${escapeHtml(item.trade)}</span>` : ''}
+          ${newBadgeHTML(item)}
+        </div>
         ${item.notes ? `<div class="card-notes">${escapeHtml(item.notes)}</div>` : ''}
-        <div class="card-footer admin-only flex">
-          <button class="btn btn-secondary btn-small" data-edit-wishlist="${item.id}">Edit / Photo</button>
+        <div class="card-footer">
+          <button class="btn btn-secondary btn-small" data-copy-offer="${item.id}">Copy trade offer</button>
+          <button class="btn btn-secondary btn-small admin-only inline" data-edit-wishlist="${item.id}">Edit / Photos</button>
         </div>
       </div>
     </div>`;
 }
 
 function renderWishlist() {
-  const search = wishlistSearchEl.value.trim().toLowerCase();
-  const filtered = wishlistItems.filter((it) => {
-    if (!search) return true;
-    const hay = `${it.team} ${it.name} ${it.notes || ''}`.toLowerCase();
-    return hay.includes(search);
-  });
-  $('wishlistCount').textContent = `${filtered.length} item${filtered.length === 1 ? '' : 's'}`;
+  const filtered = wishlistItems.filter((item) => matchesSearch(item, wishlistSearchEl.value));
+  $('wishlistCount').textContent = countLabel(filtered.length);
   wishlistGridEl.innerHTML = filtered.length
-    ? filtered.map(wishlistCardHTML).join('')
+    ? sortItems(filtered, wishlistSortEl.value).map(wishlistCardHTML).join('')
     : '<div class="empty-state">Nothing on the wishlist matches your search.</div>';
 }
 
-wishlistGridEl.addEventListener('click', (e) => {
+wishlistGridEl.addEventListener('click', async (e) => {
   const editBtn = e.target.closest('[data-edit-wishlist]');
-  if (editBtn) { openWishlistModal(editBtn.dataset.editWishlist); return; }
-  const img = e.target.closest('.lightbox-trigger');
-  if (img) openLightbox(img.dataset.full);
+  if (editBtn) openWishlistModal(editBtn.dataset.editWishlist);
+
+  const copyBtn = e.target.closest('[data-copy-offer]');
+  if (copyBtn) {
+    const item = wishlistItems.find((i) => i.id === copyBtn.dataset.copyOffer);
+    try {
+      await navigator.clipboard.writeText(offerText(item, location.origin + location.pathname));
+      showToast('Trade offer copied. Paste it anywhere!');
+    } catch (err) {
+      showToast(`Couldn't copy: ${err.message}`, true);
+    }
+  }
 });
 
 $('addWishlistBtn').addEventListener('click', () => openWishlistModal(null));
@@ -400,106 +617,105 @@ function openWishlistModal(id) {
   $('wishlistId').value = id || '';
   $('wishlistModalTitle').textContent = id ? 'Edit Wishlist Item' : 'Add Wishlist Item';
   $('wishlistDeleteBtn').style.display = id ? '' : 'none';
-
-  $('wishTeam').value = item?.team || '';
-  $('wishName').value = item?.name || '';
-  $('wishYear').value = item?.year || '';
-  $('wishSize').value = item?.size || '';
-  $('wishType').value = item?.type || '';
-  $('wishColor').value = item?.color || '';
-  $('wishTrade').value = item?.trade || '';
-  $('wishNotes').value = item?.notes || '';
-
+  setFormValues(WISHLIST_FIELDS, item);
+  startPhotoDraft(item);
   openModal('wishlistModal');
 }
 
-$('wishlistForm').addEventListener('submit', async (e) => {
+$('wishlistForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const id = $('wishlistId').value;
-  const data = {
-    team: $('wishTeam').value.trim(),
-    name: $('wishName').value.trim(),
-    year: $('wishYear').value.trim(),
-    size: $('wishSize').value.trim(),
-    type: $('wishType').value.trim(),
-    color: $('wishColor').value.trim(),
-    trade: $('wishTrade').value.trim(),
-    notes: $('wishNotes').value.trim(),
-  };
-  try {
-    let docId = id;
-    if (id) {
-      await updateDoc(doc(db, 'wishlist', id), data);
-    } else {
-      const newRef = await addDoc(collection(db, 'wishlist'), { ...data, imageUrl: null, createdAt: serverTimestamp() });
-      docId = newRef.id;
-    }
-    const file = $('wishImageFile').files[0];
-    if (file) {
-      const imageUrl = await uploadImage('wishlist', docId, file);
-      await updateDoc(doc(db, 'wishlist', docId), { imageUrl });
-    }
-    closeModal('wishlistModal');
-    showToast('Wishlist item saved!');
-  } catch (err) {
-    showToast(`Save failed: ${err.message}`, true);
-  }
+  saveRecord({
+    collectionName: 'wishlist',
+    idElId: 'wishlistId',
+    formId: 'wishlistForm',
+    fields: WISHLIST_FIELDS,
+    hasPhotos: true,
+    modalId: 'wishlistModal',
+    successMsg: 'Wishlist item saved!',
+  });
 });
 
-$('wishlistDeleteBtn').addEventListener('click', async () => {
-  const id = $('wishlistId').value;
-  if (!id || !confirm('Delete this wishlist item?')) return;
-  try {
-    await deleteDoc(doc(db, 'wishlist', id));
-    closeModal('wishlistModal');
-    showToast('Wishlist item deleted');
-  } catch (err) {
-    showToast(`Delete failed: ${err.message}`, true);
-  }
-});
+$('wishlistDeleteBtn').addEventListener('click', () => deleteRecord({
+  collectionName: 'wishlist',
+  idElId: 'wishlistId',
+  hasPhotos: true,
+  modalId: 'wishlistModal',
+  confirmMsg: 'Delete this wishlist item?',
+  successMsg: 'Wishlist item deleted',
+}));
 
-onSnapshot(collection(db, 'wishlist'), (snap) => {
-  wishlistItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+subscribe('wishlist', (items) => {
+  wishlistItems = items;
   renderWishlist();
 });
 
 /* =====================================================================
-   PENDING TRADES
+   TRADES (pending trades and trade history share one collection)
    ===================================================================== */
 
+const TRADE_FIELDS = [
+  ['tradeTeam', 'team'], ['tradeWho', 'who'], ['tradeFor', 'tradingFor'],
+  ['tradeAway', 'trading'], ['tradeTicket', 'ticket'], ['tradeNotes', 'notes'],
+  ['tradeConfirmed', 'confirmed'],
+];
+
 const tradesBodyEl = $('tradesBody');
+const historyBodyEl = $('historyBody');
 
 function tradeRowHTML(item) {
   return `
-    <tr data-id="${item.id}">
+    <tr>
       <td>${escapeHtml(item.team)}</td>
       <td>${escapeHtml(item.who)}</td>
       <td>${escapeHtml(item.tradingFor)}</td>
       <td>${escapeHtml(item.trading)}</td>
       <td>${escapeHtml(item.ticket)}</td>
-      <td><input type="checkbox" data-toggle="confirmed" data-id="${item.id}" ${item.confirmed ? 'checked' : ''} ${isAdmin ? '' : 'disabled'}></td>
-      <td><input type="checkbox" data-toggle="done" data-id="${item.id}" ${item.done ? 'checked' : ''} ${isAdmin ? '' : 'disabled'}></td>
+      <td>${item.confirmed ? 'Yes' : 'Not yet'}</td>
       <td>${escapeHtml(item.notes)}</td>
-      <td class="admin-only"><button class="btn btn-secondary btn-small" data-edit-trade="${item.id}">Edit</button></td>
+      <td class="admin-only">
+        <button class="btn btn-primary btn-small" data-complete-trade="${item.id}">Mark as traded</button>
+        <button class="btn btn-secondary btn-small" data-edit-trade="${item.id}">Edit</button>
+      </td>
+    </tr>`;
+}
+
+function historyRowHTML(item) {
+  return `
+    <tr>
+      <td>${item.completedAt ? item.completedAt.toDate().toLocaleDateString() : ''}</td>
+      <td>${escapeHtml(item.team)}</td>
+      <td>${escapeHtml(item.who)}</td>
+      <td>${escapeHtml(item.tradingFor)}</td>
+      <td>${escapeHtml(item.trading)}</td>
+      <td>${escapeHtml(item.notes)}</td>
+      <td class="admin-only"><button class="btn btn-secondary btn-small" data-reopen-trade="${item.id}">Move back to pending</button></td>
     </tr>`;
 }
 
 function renderTrades() {
-  tradesBodyEl.innerHTML = tradeItems.length
-    ? tradeItems.map(tradeRowHTML).join('')
-    : `<tr><td colspan="9" class="empty-state">No pending trades right now.</td></tr>`;
+  const pending = sortItems(tradeItems.filter((t) => !t.done).map((t) => ({ ...t, name: t.who })), 'team');
+  const history = tradeItems.filter((t) => t.done)
+    .sort((a, b) => (b.completedAt?.toMillis() ?? 0) - (a.completedAt?.toMillis() ?? 0));
+  tradesBodyEl.innerHTML = pending.map(tradeRowHTML).join('')
+    || '<tr><td colspan="8" class="empty-state">No pending trades right now.</td></tr>';
+  historyBodyEl.innerHTML = history.map(historyRowHTML).join('')
+    || '<tr><td colspan="7" class="empty-state">No finished trades yet.</td></tr>';
 }
 
-tradesBodyEl.addEventListener('change', (e) => {
-  const cb = e.target.closest('input[type="checkbox"][data-toggle]');
-  if (!cb || !isAdmin) return;
-  updateDoc(doc(db, 'trades', cb.dataset.id), { [cb.dataset.toggle]: cb.checked })
-    .catch((err) => showToast(`Update failed: ${err.message}`, true));
-});
+async function setTradeDone(id, done) {
+  try {
+    await updateDoc(doc(db, 'trades', id), { done, completedAt: done ? serverTimestamp() : null });
+    showToast(done ? 'Moved to trade history' : 'Moved back to pending');
+  } catch (err) {
+    showToast(`Update failed: ${err.message}`, true);
+  }
+}
 
-tradesBodyEl.addEventListener('click', (e) => {
-  const editBtn = e.target.closest('[data-edit-trade]');
-  if (editBtn) openTradeModal(editBtn.dataset.editTrade);
+$('tab-trades').addEventListener('click', (e) => {
+  const { editTrade, completeTrade, reopenTrade } = e.target.dataset;
+  if (editTrade) openTradeModal(editTrade);
+  if (completeTrade) setTradeDone(completeTrade, true);
+  if (reopenTrade) setTradeDone(reopenTrade, false);
 });
 
 $('addTradeBtn').addEventListener('click', () => openTradeModal(null));
@@ -510,58 +726,31 @@ function openTradeModal(id) {
   $('tradeId').value = id || '';
   $('tradeModalTitle').textContent = id ? 'Edit Trade' : 'Add Trade';
   $('tradeDeleteBtn').style.display = id ? '' : 'none';
-
-  $('tradeTeam').value = item?.team || '';
-  $('tradeWho').value = item?.who || '';
-  $('tradeFor').value = item?.tradingFor || '';
-  $('tradeAway').value = item?.trading || '';
-  $('tradeTicket').value = item?.ticket || '';
-  $('tradeConfirmed').checked = !!item?.confirmed;
-  $('tradeDone').checked = !!item?.done;
-  $('tradeNotes').value = item?.notes || '';
-
+  setFormValues(TRADE_FIELDS, item);
   openModal('tradeModal');
 }
 
-$('tradeForm').addEventListener('submit', async (e) => {
+$('tradeForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const id = $('tradeId').value;
-  const data = {
-    team: $('tradeTeam').value.trim(),
-    who: $('tradeWho').value.trim(),
-    tradingFor: $('tradeFor').value.trim(),
-    trading: $('tradeAway').value.trim(),
-    ticket: $('tradeTicket').value.trim(),
-    confirmed: $('tradeConfirmed').checked,
-    done: $('tradeDone').checked,
-    notes: $('tradeNotes').value.trim(),
-  };
-  try {
-    if (id) {
-      await updateDoc(doc(db, 'trades', id), data);
-    } else {
-      await addDoc(collection(db, 'trades'), { ...data, createdAt: serverTimestamp() });
-    }
-    closeModal('tradeModal');
-    showToast('Trade saved!');
-  } catch (err) {
-    showToast(`Save failed: ${err.message}`, true);
-  }
+  saveRecord({
+    collectionName: 'trades',
+    idElId: 'tradeId',
+    formId: 'tradeForm',
+    fields: TRADE_FIELDS,
+    modalId: 'tradeModal',
+    successMsg: 'Trade saved!',
+  });
 });
 
-$('tradeDeleteBtn').addEventListener('click', async () => {
-  const id = $('tradeId').value;
-  if (!id || !confirm('Delete this trade?')) return;
-  try {
-    await deleteDoc(doc(db, 'trades', id));
-    closeModal('tradeModal');
-    showToast('Trade deleted');
-  } catch (err) {
-    showToast(`Delete failed: ${err.message}`, true);
-  }
-});
+$('tradeDeleteBtn').addEventListener('click', () => deleteRecord({
+  collectionName: 'trades',
+  idElId: 'tradeId',
+  modalId: 'tradeModal',
+  confirmMsg: 'Delete this trade?',
+  successMsg: 'Trade deleted',
+}));
 
-onSnapshot(collection(db, 'trades'), (snap) => {
-  tradeItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+subscribe('trades', (items) => {
+  tradeItems = items;
   renderTrades();
 });

@@ -1,13 +1,41 @@
 rules_version = '2';
 
-// Anyone can read the collection (public shirt catalog).
-// Only a signed-in user (created manually by you in the Firebase Console —
-// there is no public sign-up form on the site) can add, edit, or delete items.
+// Everyone can read the catalog. Only accounts listed in the `admins` collection
+// can change it. Being signed in is not enough: with Email/Password enabled,
+// anyone can create an account through Firebase's public API.
+//
+// To add an admin, create a document in `admins` from the Firebase Console whose
+// ID is the user's UID. Nothing on the site can write to that collection.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /inventory/{id} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow write: if isAdmin();
+    }
+    match /wishlist/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /trades/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /photos/{id} {
+      allow get: if true;
+      allow write: if isAdmin();
+    }
+    match /meta/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
   }
 }
