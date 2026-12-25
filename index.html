@@ -26,20 +26,21 @@
   </div>
 </header>
 
-<nav class="tabs">
-  <button class="tab-btn active" aria-current="true" data-tab="inventory">Inventory</button>
-  <button class="tab-btn" data-tab="wishlist">Wishlist</button>
-  <button class="tab-btn" data-tab="trades">Trades</button>
+<nav class="tabs" aria-label="Main">
+  <a class="tab-btn active" aria-current="page" href="#inventory" data-tab="inventory">Inventory</a>
+  <a class="tab-btn" href="#wishlist" data-tab="wishlist">Wishlist</a>
+  <a class="tab-btn" href="#trades" data-tab="trades">Trades</a>
 </nav>
 
-<main>
+<main tabindex="-1">
 
   <!-- INVENTORY -->
   <section id="tab-inventory" class="tab-panel active">
+    <h2 class="visually-hidden">Inventory</h2>
     <div class="toolbar" id="inventoryToolbar">
-      <input type="text" id="inventorySearch" aria-label="Search inventory" placeholder="Search team #, name, or notes&hellip;" />
+      <input type="text" id="inventorySearch" aria-label="Search inventory" placeholder="Search team, type, region, notes&hellip;" />
       <button type="button" class="btn btn-secondary filter-toggle" aria-expanded="false" aria-controls="inventoryFilters">Filters</button>
-      <span class="count-pill" id="inventoryCount" role="status">0 items</span>
+      <span class="count-pill" id="inventoryCount" role="status">Loading&hellip;</span>
       <button id="exportCsvBtn" class="btn btn-secondary">Export CSV</button>
       <button id="addInventoryBtn" class="btn btn-primary admin-only inline">+ Add Shirt</button>
       <div class="filters" id="inventoryFilters">
@@ -68,16 +69,17 @@
         </label>
       </div>
     </div>
-    <div id="inventoryContainer"></div>
+    <div id="inventoryContainer"><div class="empty-state"><p>Loading the shirts&hellip;</p></div></div>
   </section>
 
   <!-- WISHLIST -->
   <section id="tab-wishlist" class="tab-panel">
+    <h2 class="visually-hidden">Wishlist</h2>
     <p class="hint">Items Kai is actively looking to trade for.</p>
     <div class="toolbar" id="wishlistToolbar">
-      <input type="text" id="wishlistSearch" aria-label="Search wishlist" placeholder="Search team #, name, or notes&hellip;" />
+      <input type="text" id="wishlistSearch" aria-label="Search wishlist" placeholder="Search team, type, region, notes&hellip;" />
       <button type="button" class="btn btn-secondary filter-toggle" aria-expanded="false" aria-controls="wishlistFilters">Filters</button>
-      <span class="count-pill" id="wishlistCount" role="status">0 items</span>
+      <span class="count-pill" id="wishlistCount" role="status">Loading&hellip;</span>
       <button id="addWishlistBtn" class="btn btn-primary admin-only inline">+ Add Wishlist Item</button>
       <div class="filters" id="wishlistFilters">
         <label>Region
@@ -89,6 +91,7 @@
         <label>Sort by
           <select id="wishlistSort">
             <option value="team">Team #</option>
+            <option value="want">Most wanted</option>
             <option value="name">Name</option>
             <option value="newest">Newest added</option>
           </select>
@@ -100,6 +103,7 @@
 
   <!-- PENDING TRADES -->
   <section id="tab-trades" class="tab-panel">
+    <h2 class="visually-hidden">Pending Trades</h2>
     <p class="hint">In-progress trades Kai has lined up.</p>
     <div class="toolbar">
       <span class="spacer"></span>
@@ -161,6 +165,7 @@
         <label for="loginPassword">Password</label>
         <input type="password" id="loginPassword" required autocomplete="current-password" />
       </div>
+      <p class="form-error" id="loginError" role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" data-close="loginModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Sign In</button>
@@ -189,17 +194,17 @@
       <p class="field-hint" id="invTeamHint" role="status"></p>
       <div class="form-field">
         <label for="invType">Type</label>
-        <div class="chips" data-for="invType" data-picks="Type" role="group" aria-label="Common choices"></div>
+        <div class="chips" data-for="invType" data-picks="Type" role="group" aria-label="Common types"></div>
         <input type="text" id="invType" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
         <label for="invSize">Size</label>
-        <div class="chips" data-for="invSize" data-picks="Size" role="group" aria-label="Common choices"></div>
+        <div class="chips" data-for="invSize" data-picks="Size" role="group" aria-label="Common sizes"></div>
         <input type="text" id="invSize" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
         <label for="invYear">Year</label>
-        <div class="chips" data-for="invYear" data-picks="Year" role="group" aria-label="Common choices"></div>
+        <div class="chips" data-for="invYear" data-picks="Year" role="group" aria-label="Recent years"></div>
         <input type="text" id="invYear" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-row">
@@ -275,17 +280,17 @@
       <p class="field-hint" id="wishTeamHint" role="status"></p>
       <div class="form-field">
         <label for="wishType">Type</label>
-        <div class="chips" data-for="wishType" data-picks="Type" role="group" aria-label="Common choices"></div>
+        <div class="chips" data-for="wishType" data-picks="Type" role="group" aria-label="Common types"></div>
         <input type="text" id="wishType" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
         <label for="wishSize">Size</label>
-        <div class="chips" data-for="wishSize" data-picks="Size" role="group" aria-label="Common choices"></div>
+        <div class="chips" data-for="wishSize" data-picks="Size" role="group" aria-label="Common sizes"></div>
         <input type="text" id="wishSize" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
         <label for="wishYear">Year</label>
-        <div class="chips" data-for="wishYear" data-picks="Year" role="group" aria-label="Common choices"></div>
+        <div class="chips" data-for="wishYear" data-picks="Year" role="group" aria-label="Recent years"></div>
         <input type="text" id="wishYear" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
@@ -374,10 +379,11 @@
 <!-- Lightbox -->
 <div class="lightbox" id="lightbox">
   <div class="lightbox-stage" role="dialog" aria-modal="true" aria-label="Shirt photos" tabindex="-1">
+  <button type="button" id="lightboxClose" class="lightbox-close" aria-label="Close photos">&times;</button>
   <button type="button" id="lightboxPrev" class="lightbox-nav" aria-label="Previous photo">&lsaquo;</button>
   <img id="lightboxImg" alt="Shirt photo" />
   <button type="button" id="lightboxNext" class="lightbox-nav" aria-label="Next photo">&rsaquo;</button>
-  <span id="lightboxCount" class="lightbox-count"></span>
+  <span id="lightboxCount" class="lightbox-count" role="status"></span>
   </div>
 </div>
 

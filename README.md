@@ -12,7 +12,10 @@ a shared catalog everyone who visits can see.
 
 ## Features
 
-- Search and sort by team number, name, or newest added
+- Search by any mix of team, year, size, type, region, or notes (`2046 hoodie`), and sort by
+  team number, name, newest added, or most wanted
+- Show only the shirts that are **Available to trade** (Status filter)
+- Every tab has its own link, e.g. `#wishlist`
 - Group or filter by region and apparel type
 - Quick adding: type a team number and the name and region fill in, tap to pick type, size, and
   year, then use **Save & add another** to keep going

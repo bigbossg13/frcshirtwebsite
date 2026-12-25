@@ -26,9 +26,13 @@ function byTeam(a, b) {
     || (a.year || '').localeCompare(b.year || '');
 }
 
+// Blank or non-numeric scores go last.
+const wantScore = (item) => (Number.isNaN(parseFloat(item.trade)) ? -1 : parseFloat(item.trade));
+
 const SORTS = {
   team: byTeam,
   name: (a, b) => a.name.localeCompare(b.name) || byTeam(a, b),
+  want: (a, b) => wantScore(b) - wantScore(a) || byTeam(a, b),
   newest: (a, b) => addedAt(b) - addedAt(a) || byTeam(a, b),
 };
 
