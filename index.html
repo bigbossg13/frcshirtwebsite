@@ -179,41 +179,28 @@
       <div class="form-row">
         <div class="form-field">
           <label for="invTeam">Team #</label>
-          <input type="text" id="invTeam" required />
+          <input type="text" id="invTeam" required autocomplete="off" aria-describedby="invTeamHint" />
         </div>
         <div class="form-field">
           <label for="invName">Team Name</label>
-          <input type="text" id="invName" required />
+          <input type="text" id="invName" required autocomplete="off" />
         </div>
+      </div>
+      <p class="field-hint" id="invTeamHint" role="status"></p>
+      <div class="form-field">
+        <label for="invType">Type</label>
+        <div class="chips" data-for="invType" data-picks="Type" role="group" aria-label="Common choices"></div>
+        <input type="text" id="invType" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
-        <label for="invGroup">Sheet</label>
-        <input type="text" id="invGroup" list="groupOptions" placeholder="e.g. Kai's Inventory Sheet, PNW Shirts&hellip;" required />
-        <datalist id="groupOptions"></datalist>
+        <label for="invSize">Size</label>
+        <div class="chips" data-for="invSize" data-picks="Size" role="group" aria-label="Common choices"></div>
+        <input type="text" id="invSize" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
-        <label for="invRegion">Region (optional)</label>
-        <input type="text" id="invRegion" list="regionOptions" placeholder="Leave blank to use the team's home region" />
-      </div>
-      <div class="form-row">
-        <div class="form-field">
-          <label for="invYear">Year</label>
-          <input type="text" id="invYear" />
-        </div>
-        <div class="form-field">
-          <label for="invSize">Size</label>
-          <input type="text" id="invSize" />
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-field">
-          <label for="invType">Type</label>
-          <input type="text" id="invType" placeholder="T-Shirt, Hoodie, Hat&hellip;" />
-        </div>
-        <div class="form-field">
-          <label for="invColor">Color</label>
-          <input type="text" id="invColor" />
-        </div>
+        <label for="invYear">Year</label>
+        <div class="chips" data-for="invYear" data-picks="Year" role="group" aria-label="Common choices"></div>
+        <input type="text" id="invYear" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-row">
         <div class="form-field">
@@ -233,19 +220,36 @@
         </div>
       </div>
       <div class="form-field">
-        <label for="invNotes">Notes</label>
-        <textarea id="invNotes"></textarea>
-      </div>
-      <div class="form-field">
         <label for="invPhotos">Photos (up to 6)</label>
         <div class="photo-tiles"></div>
         <input type="file" id="invPhotos" class="photo-input" accept="image/*" multiple />
       </div>
+      <div class="form-field">
+        <label for="invNotes">Notes</label>
+        <textarea id="invNotes"></textarea>
+      </div>
+      <details class="more-details">
+        <summary>More details</summary>
+      <div class="form-field">
+        <label for="invGroup">Sheet</label>
+        <input type="text" id="invGroup" list="groupOptions" />
+        <datalist id="groupOptions"></datalist>
+      </div>
+      <div class="form-field">
+        <label for="invRegion">Region</label>
+        <input type="text" id="invRegion" list="regionOptions" placeholder="Filled in from the team number" />
+      </div>
+      <div class="form-field">
+        <label for="invColor">Color</label>
+        <input type="text" id="invColor" />
+      </div>
+      </details>
       <div class="modal-actions">
         <button type="button" class="btn btn-danger admin-only inline" id="inventoryDeleteBtn" style="display:none;">Delete</button>
         <span class="spacer"></span>
         <button type="button" class="btn btn-secondary" data-close="inventoryModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Save</button>
+        <button type="submit" class="btn btn-primary" id="inventoryAnotherBtn">Save &amp; add another</button>
       </div>
     </form>
   </div>
@@ -261,50 +265,53 @@
       <div class="form-row">
         <div class="form-field">
           <label for="wishTeam">Team #</label>
-          <input type="text" id="wishTeam" required />
+          <input type="text" id="wishTeam" required autocomplete="off" aria-describedby="wishTeamHint" />
         </div>
         <div class="form-field">
           <label for="wishName">Team Name</label>
-          <input type="text" id="wishName" required />
+          <input type="text" id="wishName" required autocomplete="off" />
         </div>
       </div>
-      <div class="form-row">
-        <div class="form-field">
-          <label for="wishYear">Year</label>
-          <input type="text" id="wishYear" />
-        </div>
-        <div class="form-field">
-          <label for="wishSize">Size</label>
-          <input type="text" id="wishSize" />
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-field">
-          <label for="wishType">Type</label>
-          <input type="text" id="wishType" />
-        </div>
-        <div class="form-field">
-          <label for="wishColor">Color</label>
-          <input type="text" id="wishColor" />
-        </div>
+      <p class="field-hint" id="wishTeamHint" role="status"></p>
+      <div class="form-field">
+        <label for="wishType">Type</label>
+        <div class="chips" data-for="wishType" data-picks="Type" role="group" aria-label="Common choices"></div>
+        <input type="text" id="wishType" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
-        <label for="wishRegion">Region (optional)</label>
-        <input type="text" id="wishRegion" list="regionOptions" placeholder="Leave blank to use the team's home region" />
+        <label for="wishSize">Size</label>
+        <div class="chips" data-for="wishSize" data-picks="Size" role="group" aria-label="Common choices"></div>
+        <input type="text" id="wishSize" autocomplete="off" placeholder="Other" />
       </div>
       <div class="form-field">
-        <label for="wishTrade">How Much Will I Trade?</label>
+        <label for="wishYear">Year</label>
+        <div class="chips" data-for="wishYear" data-picks="Year" role="group" aria-label="Common choices"></div>
+        <input type="text" id="wishYear" autocomplete="off" placeholder="Other" />
+      </div>
+      <div class="form-field">
+        <label for="wishTrade">How badly do you want it? (out of 10)</label>
         <input type="text" id="wishTrade" />
-      </div>
-      <div class="form-field">
-        <label for="wishNotes">Notes</label>
-        <textarea id="wishNotes"></textarea>
       </div>
       <div class="form-field">
         <label for="wishPhotos">Photos (up to 6)</label>
         <div class="photo-tiles"></div>
         <input type="file" id="wishPhotos" class="photo-input" accept="image/*" multiple />
       </div>
+      <div class="form-field">
+        <label for="wishNotes">Notes</label>
+        <textarea id="wishNotes"></textarea>
+      </div>
+      <details class="more-details">
+        <summary>More details</summary>
+      <div class="form-field">
+        <label for="wishRegion">Region</label>
+        <input type="text" id="wishRegion" list="regionOptions" placeholder="Filled in from the team number" />
+      </div>
+      <div class="form-field">
+        <label for="wishColor">Color</label>
+        <input type="text" id="wishColor" />
+      </div>
+      </details>
       <div class="modal-actions">
         <button type="button" class="btn btn-danger admin-only inline" id="wishlistDeleteBtn" style="display:none;">Delete</button>
         <span class="spacer"></span>

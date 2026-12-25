@@ -2,8 +2,9 @@ import { firebaseConfig } from './firebase-config.js';
 import { seedInventory, seedWishlist, seedTrades } from './seed-data.js';
 import { compressPhoto, makeThumb } from './images.js';
 import {
-  KNOWN_REGIONS, apparelOf, orderApparel, orderRegions, regionHeading, regionsOf,
+  apparelOf, orderApparel, orderRegions, regionHeading, regionsOf,
 } from './categories.js';
+import { loadTeamList, lookUpTeam } from './team-lookup.js';
 import { escapeHtml, isNew, offerText, sortItems, toCsv } from './utils.js';
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
@@ -127,8 +128,6 @@ function setUpToolbar(prefix, render) {
   });
 }
 
-$('regionOptions').innerHTML = KNOWN_REGIONS.map((name) => `<option value="${escapeHtml(name)}">`).join('');
-
 /* ---------- declarative form <-> record field maps ---------- */
 // Each entry is [elementId, dataKey]. Checkbox inputs are detected from the DOM.
 function getFormValues(fieldMap) {
@@ -167,11 +166,11 @@ function showToast(msg, isError = false) {
 let focusBeforeModal = null;
 const pageEls = document.querySelectorAll('header, nav, main, footer');
 
-function openModal(id) {
+function openModal(id, focusEl = $(id).querySelector('[role="dialog"]')) {
   focusBeforeModal = document.activeElement;
   $(id).classList.add('open');
   pageEls.forEach((el) => { el.inert = true; });
-  $(id).querySelector('[role="dialog"]').focus();
+  focusEl.focus();
 }
 
 function closeModal(id) {
@@ -263,6 +262,10 @@ $('lightbox').addEventListener('click', (e) => {
   if (!e.target.closest('.lightbox-nav')) closeModal('lightbox');
 });
 
+function setSaveDisabled(form, disabled) {
+  form.querySelectorAll('[type="submit"]').forEach((btn) => { btn.disabled = disabled; });
+}
+
 // Photos in the open edit form: saved ones have an id, newly picked ones don't yet.
 const MAX_PHOTOS = 6;
 let photoDraft = [];
@@ -298,9 +301,8 @@ document.querySelectorAll('.photo-input').forEach((input) => {
   input.addEventListener('change', async () => {
     const files = [...input.files];
     const draft = photoDraft;
-    const saveBtn = input.form.querySelector('[type="submit"]');
     input.value = '';
-    saveBtn.disabled = true;
+    setSaveDisabled(input.form, true);
     try {
       for (const file of files) {
         if (draft.length >= MAX_PHOTOS) throw new Error(`Each item can have up to ${MAX_PHOTOS} photos.`);
@@ -310,7 +312,7 @@ document.querySelectorAll('.photo-input').forEach((input) => {
     } catch (err) {
       showToast(err.message, true);
     } finally {
-      saveBtn.disabled = false;
+      setSaveDisabled(input.form, false);
     }
   });
 });
@@ -427,12 +429,80 @@ $('importSeedBtn').addEventListener('click', async () => {
   }
 });
 
+/* ---------- quick entry in the add forms ---------- */
+const thisYear = new Date().getFullYear();
+const QUICK_PICKS = {
+  Type: ['T-Shirt', 'Hoodie', 'Long Sleeve', 'Polo', 'Jacket', 'Hat'],
+  Size: ['S', 'M', 'L', 'XL', '2XL', '3XL', 'N/A'],
+  Year: [0, 1, 2, 3, 4].map((ago) => String(thisYear - ago)),
+};
+
+function showPickedChips(form) {
+  form.querySelectorAll('.chips').forEach((chips) => {
+    chips.querySelectorAll('button').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.textContent === $(chips.dataset.for).value));
+    });
+  });
+}
+
+document.querySelectorAll('.chips').forEach((chips) => {
+  const input = $(chips.dataset.for);
+  chips.innerHTML = QUICK_PICKS[chips.dataset.picks]
+    .map((value) => `<button type="button" class="chip">${value}</button>`).join('');
+  chips.addEventListener('click', (e) => {
+    const btn = e.target.closest('.chip');
+    if (!btn) return;
+    input.value = input.value === btn.textContent ? '' : btn.textContent;
+    showPickedChips(input.form);
+  });
+  input.addEventListener('input', () => showPickedChips(input.form));
+});
+
+// Fills in name and region from the team number, but never replaces something typed by hand.
+function setUpTeamAutofill(prefix) {
+  const teamEl = $(`${prefix}Team`);
+  const hintEl = $(`${prefix}TeamHint`);
+  const targets = { name: $(`${prefix}Name`), region: $(`${prefix}Region`) };
+  let filled = {};
+
+  teamEl.addEventListener('input', async () => {
+    const team = teamEl.value.trim();
+    let found = { name: '', region: '' };
+    let hint = '';
+    if (/\d/.test(team)) {
+      try {
+        found = await lookUpTeam(team);
+        hint = [found.name, found.region].filter(Boolean).join(', ');
+        hint = hint ? `FRC team found: ${hint}` : 'Not an FRC team we know. Type the name yourself.';
+      } catch {
+        hint = "Couldn't load the team list. Type the name yourself.";
+      }
+      if (teamEl.value.trim() !== team) return; // typed more while looking this one up
+      const owned = [...inventoryItems, ...wishlistItems].find((item) => item.team === team);
+      if (owned) found = { name: owned.name, region: owned.region || found.region };
+    }
+    hintEl.textContent = hint;
+    Object.entries(targets).forEach(([key, el]) => {
+      if (el.value && el.value !== filled[key]) return;
+      el.value = found[key];
+      filled[key] = found[key];
+    });
+  });
+
+  return function resetAutofill() {
+    filled = {};
+    hintEl.textContent = '';
+    loadTeamList().then(({ regions }) => {
+      $('regionOptions').innerHTML = regions.map((name) => `<option value="${escapeHtml(name)}">`).join('');
+    }, () => {}); // the hint reports this when a team number is typed
+  };
+}
+
 /* ---------- shared record save/delete (inventory, wishlist, trades) ---------- */
 async function saveRecord({
-  collectionName, idElId, formId, fields, hasPhotos, modalId, successMsg,
+  collectionName, idElId, formId, fields, hasPhotos, modalId, successMsg, addAnother,
 }) {
-  const saveBtn = $(formId).querySelector('[type="submit"]');
-  saveBtn.disabled = true;
+  setSaveDisabled($(formId), true);
   try {
     const id = $(idElId).value;
     const batch = writeBatch(db);
@@ -444,12 +514,13 @@ async function saveRecord({
       batch.set(doc(collection(db, collectionName)), { ...data, createdAt: serverTimestamp() });
     }
     await batch.commit();
-    closeModal(modalId);
+    if (addAnother) addAnother(data);
+    else closeModal(modalId);
     showToast(successMsg);
   } catch (err) {
     showToast(`Save failed: ${err.message}`, true);
   } finally {
-    saveBtn.disabled = false;
+    setSaveDisabled($(formId), false);
   }
 }
 
@@ -575,18 +646,34 @@ inventoryContainerEl.addEventListener('click', (e) => {
 
 $('addInventoryBtn').addEventListener('click', () => openInventoryModal(null));
 
-function openInventoryModal(id) {
-  const item = id ? inventoryItems.find((i) => i.id === id) : null;
+const resetInventoryAutofill = setUpTeamAutofill('inv');
+
+function fillInventoryForm(item, defaults = {}) {
   $('inventoryForm').reset();
-  $('inventoryId').value = id || '';
-  $('inventoryModalTitle').textContent = id ? 'Edit Shirt' : 'Add Shirt';
-  $('inventoryDeleteBtn').style.display = id ? '' : 'none';
+  $('inventoryId').value = item?.id ?? '';
+  $('inventoryModalTitle').textContent = item ? 'Edit Shirt' : 'Add Shirt';
+  $('inventoryDeleteBtn').style.display = item ? '' : 'none';
+  $('inventoryAnotherBtn').hidden = !!item;
   setFormValues(INVENTORY_FIELDS, item, {
     group: "Kai's Inventory Sheet",
     status: 'Tradeable',
+    ...defaults,
   });
+  showPickedChips($('inventoryForm'));
+  resetInventoryAutofill();
   startPhotoDraft(item);
-  openModal('inventoryModal');
+}
+
+function openInventoryModal(id) {
+  const item = id ? inventoryItems.find((i) => i.id === id) : null;
+  fillInventoryForm(item);
+  openModal('inventoryModal', item ? undefined : $('invTeam'));
+}
+
+// Shirts often get added in batches, so carry over what's likely to be the same.
+function startNextShirt({ type, size, year, status, group }) {
+  fillInventoryForm(null, { type, size, year, status, group });
+  $('invTeam').focus();
 }
 
 $('inventoryForm').addEventListener('submit', (e) => {
@@ -599,6 +686,7 @@ $('inventoryForm').addEventListener('submit', (e) => {
     hasPhotos: true,
     modalId: 'inventoryModal',
     successMsg: 'Shirt saved!',
+    addAnother: e.submitter === $('inventoryAnotherBtn') ? startNextShirt : null,
   });
 });
 
@@ -639,7 +727,7 @@ function wishlistCardHTML(item) {
         <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
         <div class="badges">
-          ${item.trade ? `<span class="badge badge-special">Will trade: ${escapeHtml(item.trade)}</span>` : ''}
+          ${item.trade ? `<span class="badge badge-special">Want: ${escapeHtml(item.trade)}${/^\d+$/.test(item.trade) ? '/10' : ''}</span>` : ''}
           ${newBadgeHTML(item)}
         </div>
         ${item.notes ? `<div class="card-notes">${escapeHtml(item.notes)}</div>` : ''}
@@ -677,6 +765,8 @@ wishlistGridEl.addEventListener('click', async (e) => {
 
 $('addWishlistBtn').addEventListener('click', () => openWishlistModal(null));
 
+const resetWishlistAutofill = setUpTeamAutofill('wish');
+
 function openWishlistModal(id) {
   const item = id ? wishlistItems.find((i) => i.id === id) : null;
   $('wishlistForm').reset();
@@ -684,8 +774,10 @@ function openWishlistModal(id) {
   $('wishlistModalTitle').textContent = id ? 'Edit Wishlist Item' : 'Add Wishlist Item';
   $('wishlistDeleteBtn').style.display = id ? '' : 'none';
   setFormValues(WISHLIST_FIELDS, item);
+  showPickedChips($('wishlistForm'));
+  resetWishlistAutofill();
   startPhotoDraft(item);
-  openModal('wishlistModal');
+  openModal('wishlistModal', item ? undefined : $('wishTeam'));
 }
 
 $('wishlistForm').addEventListener('submit', (e) => {

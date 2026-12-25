@@ -414,6 +414,54 @@ table.trades-table tr:last-child td { border-bottom: none; }
 }
 .form-field textarea { resize: vertical; min-height: 3.5rem; }
 
+.field-hint {
+  margin: 0 0 0.6rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.field-hint:empty { display: none; }
+
+.chips { display: contents; }
+.form-field:has(> .chips) { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.form-field:has(> .chips) label { flex-basis: 100%; margin-bottom: 0; }
+.form-field:has(> .chips) input { flex: 1 1 5rem; width: 5rem; }
+.chip {
+  min-height: 36px;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: 999px;
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+.chip[aria-pressed="true"] {
+  background: var(--orange);
+  border-color: var(--orange);
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.photo-input { max-width: 100%; color: var(--text-muted); font-size: 0.85rem; }
+.photo-input::file-selector-button {
+  min-height: 44px;
+  margin-right: 0.7rem;
+  padding: 0.5rem 1rem;
+  border: none;
+  border-radius: 8px;
+  background: var(--muted-bg);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.more-details { margin-bottom: 0.6rem; }
+.more-details summary {
+  padding: 0.6rem 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .form-check {
   display: flex;
   align-items: center;
@@ -438,10 +486,17 @@ table.trades-table tr:last-child td { border-bottom: none; }
 .photo-tile-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 
 .modal-actions {
+  position: sticky;
+  bottom: -1.25rem; /* cancels the dialog's padding so the bar sits flush */
+  z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.5rem;
-  margin-top: 1rem;
+  margin: 1rem -1.25rem -1.25rem;
+  padding: 0.8rem 1.25rem;
+  background: var(--card-bg);
+  border-top: 1px solid var(--border);
 }
 
 .modal-close {
@@ -543,6 +598,19 @@ footer {
   .form-field input, .form-field select, .form-field textarea { font-size: 1rem; }
 
   .toolbar input[type="text"] { flex-basis: 100%; }
+  .chip { min-height: 44px; min-width: 44px; padding: 0.3rem 0.65rem; }
+  .modal-actions .btn { padding-inline: 0.75rem; }
+
+  /* Keep the add button in reach however far down the list you are. */
+  #addInventoryBtn, #addWishlistBtn {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 50;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  }
+  .toast { bottom: 5rem; }
+
   .filter-toggle { display: inline-block; }
   .filters { display: none; }
   .filters-open .filters { display: grid; grid-template-columns: 1fr 1fr; }

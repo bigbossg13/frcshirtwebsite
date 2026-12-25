@@ -1,6 +1,6 @@
 // FRC teams by home region, looked up on The Blue Alliance in December 2026.
 // FTC teams aren't listed there; the ones below come from the "PNW Shirts" sheet.
-// For a team that isn't here, fill in Region on the shirt itself.
+// These cover the imported sheet. The add form fills in Region for everything newer.
 const REGION_TEAMS = {
   'Pacific Northwest': [
     360, 847, 955, 1778, 1899, 1983, 2046, 2147, 2374, 2412, 2733, 2910, 2928, 2976, 3636,
@@ -22,7 +22,6 @@ const TEAM_REGION = new Map(
   Object.entries(REGION_TEAMS).flatMap(([region, teams]) => teams.map((team) => [String(team), region])),
 );
 
-export const KNOWN_REGIONS = Object.keys(REGION_TEAMS);
 const EVENTS = 'Events & Programs';
 const COLLABS = 'Cross-Region Collabs';
 const NOT_SET = 'Region Not Set';
@@ -30,7 +29,7 @@ const LAST_REGIONS = [COLLABS, EVENTS, NOT_SET];
 
 // A collab such as "1678x2910" belongs to every region its teams are from.
 export function regionsOf(item) {
-  if (item.region) return [item.region];
+  if (item.region) return item.region.split(' / ');
   const teams = item.team.match(/\d+/g);
   if (!teams) return [EVENTS];
   const regions = [...new Set(teams.map((team) => TEAM_REGION.get(team)).filter(Boolean))];
