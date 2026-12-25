@@ -22,6 +22,7 @@ a shared catalog everyone who visits can see.
 - Wishlist items show how badly they're wanted, e.g. "Want: 9/10"
 - Up to 6 photos per shirt, shrunk automatically before upload
 - "New" badge on anything added in the last 14 days (the original sheet import doesn't count)
+- Contact line at the top of every tab, so visitors know how to ask about a shirt
 - **Copy trade offer** button on wishlist items, for pasting into Discord or GroupMe
 - **Mark as traded** moves a pending trade into Trade History
 - **Export CSV** downloads the inventory as currently filtered

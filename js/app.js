@@ -880,19 +880,26 @@ function renderWishlist() {
   redraw(wishlistGridEl, message ? messageHTML(message) : noMatchesHTML('Nothing on the wishlist matches.'));
 }
 
-wishlistGridEl.addEventListener('click', async (e) => {
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg);
+  } catch (err) {
+    showToast(`Couldn't copy: ${err.message}`, true);
+  }
+}
+
+$('copyContactBtn').addEventListener('click', () => copyText('bigbossg13', 'Discord name copied'));
+
+wishlistGridEl.addEventListener('click', (e) => {
   const editBtn = e.target.closest('[data-edit-wishlist]');
   if (editBtn) openWishlistModal(editBtn.dataset.editWishlist);
 
   const copyBtn = e.target.closest('[data-copy-offer]');
   if (copyBtn) {
     const item = wishlistItems.find((i) => i.id === copyBtn.dataset.copyOffer);
-    try {
-      await navigator.clipboard.writeText(offerText({ ...item, program: programOf(item) }, location.origin + location.pathname));
-      showToast('Trade offer copied. Paste it anywhere!');
-    } catch (err) {
-      showToast(`Couldn't copy: ${err.message}`, true);
-    }
+    const offer = offerText({ ...item, program: programOf(item) }, location.origin + location.pathname);
+    copyText(offer, 'Trade offer copied. Paste it anywhere!');
   }
 });
 

@@ -167,6 +167,16 @@ main {
   padding: 1.25rem;
 }
 
+.contact {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+}
+.contact .btn { flex: none; }
+.contact a { color: var(--accent-text); font-weight: 600; }
+
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
@@ -631,6 +641,7 @@ footer {
   .toolbar input[type="text"], .toolbar select,
   .form-field input, .form-field select, .form-field textarea { font-size: 1rem; }
 
+  .contact { justify-content: space-between; margin: -0.4rem 0 0.7rem; font-size: 0.85rem; }
   .toolbar input[type="text"] { flex-basis: 100%; }
   .chip { min-height: 44px; min-width: 44px; padding: 0.3rem 0.65rem; }
   .modal-actions .btn { padding-inline: 0.75rem; }
