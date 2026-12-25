@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { seedInventory, seedWishlist, seedTrades } from './seed-data.js';
 import { compressPhoto, makeThumb } from './images.js';
 import {
-  apparelOf, orderApparel, orderRegions, regionHeading, regionsOf,
+  apparelOf, orderApparel, orderRegions, programOf, regionHeading, regionsOf,
 } from './categories.js';
 import { loadTeamList, lookUpTeam } from './team-lookup.js';
 import { escapeHtml, isNew, offerText, sortItems, toCsv } from './utils.js';
@@ -69,11 +69,13 @@ const countLabel = (n) => `${n} item${n === 1 ? '' : 's'}`;
 
 // Every word has to match something on the item, in any order. "#2046" works like "2046".
 function matchesSearch(item, search) {
-  const text = [item.team, item.name, item.year, item.size, item.type, apparelOf(item),
+  const text = [programOf(item), item.team, item.name, item.year, item.size, item.type, apparelOf(item),
     item.color, ...regionsOf(item), item.notes].filter(Boolean).join(' ').toLowerCase();
   return search.toLowerCase().split(/\s+/).every((word) => text.includes(word.replace(/^#/, '')));
 }
 
+// FRC is the usual case, so only FTC gets spelled out.
+const teamLabel = (item) => (programOf(item) === 'FTC' && /\d/.test(item.team) ? `FTC #${item.team}` : `#${item.team}`);
 const describeItem = (item) => [item.year, item.name, item.type].filter(Boolean).join(' ');
 const forScreenReaders = (text) => `<span class="visually-hidden"> ${escapeHtml(text)}</span>`;
 
@@ -562,24 +564,29 @@ document.querySelectorAll('.chips').forEach((chips) => {
 // Fills in name and region from the team number, but never replaces something typed by hand.
 function setUpTeamAutofill(prefix) {
   const teamEl = $(`${prefix}Team`);
+  const programEl = $(`${prefix}Program`);
   const hintEl = $(`${prefix}TeamHint`);
   const targets = { name: $(`${prefix}Name`), region: $(`${prefix}Region`) };
   let filled = {};
 
-  teamEl.addEventListener('input', async () => {
+  async function fillFromTeam() {
     const team = teamEl.value.trim();
+    const program = programEl.value;
+    const otherProgram = program === 'FRC' ? 'FTC' : 'FRC';
     let found = { name: '', region: '' };
     let hint = '';
     if (/\d/.test(team)) {
       try {
-        found = await lookUpTeam(team);
+        found = await lookUpTeam(team, program);
         hint = [found.name, found.region].filter(Boolean).join(', ');
-        hint = hint ? `FRC team found: ${hint}` : 'Not an FRC team we know. Type the name yourself.';
+        hint = hint ? `${program} team found: ${hint}`
+          : `No ${program} team found. If it's an ${otherProgram} team, switch to ${otherProgram}. Otherwise, type the name yourself.`;
       } catch {
         hint = "Couldn't load the team list. Type the name yourself.";
       }
-      if (teamEl.value.trim() !== team) return; // typed more while looking this one up
-      const owned = [...inventoryItems, ...wishlistItems].find((item) => item.team === team);
+      // The form changed while looking this one up.
+      if (teamEl.value.trim() !== team || programEl.value !== program) return;
+      const owned = [...inventoryItems, ...wishlistItems].find((item) => item.team === team && programOf(item) === program);
       if (owned) found = { name: owned.name, region: owned.region || found.region };
     }
     hintEl.textContent = hint;
@@ -588,14 +595,24 @@ function setUpTeamAutofill(prefix) {
       el.value = found[key];
       filled[key] = found[key];
     });
+  }
+
+  function offerRegions() {
+    loadTeamList(programEl.value).then(({ regions }) => {
+      $('regionOptions').innerHTML = regions.map((name) => `<option value="${escapeHtml(name)}">`).join('');
+    }, () => {}); // the hint reports this when a team number is typed
+  }
+
+  teamEl.addEventListener('input', fillFromTeam);
+  programEl.addEventListener('change', () => {
+    offerRegions();
+    fillFromTeam();
   });
 
   return function resetAutofill() {
     filled = {};
     hintEl.textContent = '';
-    loadTeamList().then(({ regions }) => {
-      $('regionOptions').innerHTML = regions.map((name) => `<option value="${escapeHtml(name)}">`).join('');
-    }, () => {}); // the hint reports this when a team number is typed
+    offerRegions();
   };
 }
 
@@ -625,7 +642,7 @@ async function saveRecord({
   }
 }
 
-const describeForDelete = (item) => `${describeItem(item)} (#${item.team})${item.photoIds?.length ? ' and its photos' : ''}`;
+const describeForDelete = (item) => `${describeItem(item)} (${teamLabel(item)})${item.photoIds?.length ? ' and its photos' : ''}`;
 
 async function deleteRecord({
   collectionName, idElId, hasPhotos, modalId, describe, successMsg,
@@ -649,7 +666,7 @@ async function deleteRecord({
    ===================================================================== */
 
 const INVENTORY_FIELDS = [
-  ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'], ['invRegion', 'region'],
+  ['invProgram', 'program'], ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'], ['invRegion', 'region'],
   ['invYear', 'year'], ['invSize', 'size'], ['invType', 'type'],
   ['invColor', 'color'], ['invStatus', 'status'], ['invNam', 'nam'],
   ['invNotes', 'notes'],
@@ -692,7 +709,7 @@ function inventoryCardHTML(item) {
     <div class="card" data-id="${item.id}">
       ${photoCellHTML(item)}
       <div class="card-body">
-        <h3 class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></h3>
+        <h3 class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">${escapeHtml(teamLabel(item))}</span></h3>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
         <div class="badges">
           <span class="badge ${statusBadgeClass(item.status)}">${escapeHtml(item.status || 'Unknown')}</span>
@@ -738,7 +755,7 @@ function renderInventory() {
 }
 
 $('exportCsvBtn').addEventListener('click', () => {
-  const rows = visibleInventory().map((item) => ({ ...item, region: regionsOf(item).join(' / ') }));
+  const rows = visibleInventory().map((item) => ({ ...item, program: programOf(item), region: regionsOf(item).join(' / ') }));
   // The byte-order mark makes Excel read the file as UTF-8.
   const url = URL.createObjectURL(new Blob(['\uFEFF', toCsv(rows)], { type: 'text/csv' }));
   const link = document.createElement('a');
@@ -766,6 +783,7 @@ function fillInventoryForm(item, defaults = {}) {
   setFormValues(INVENTORY_FIELDS, item, {
     group: "Kai's Inventory Sheet",
     status: 'Tradeable',
+    program: item ? programOf(item) : 'FRC',
     ...defaults,
   });
   showPickedChips($('inventoryForm'));
@@ -780,8 +798,10 @@ function openInventoryModal(id) {
 }
 
 // Shirts often get added in batches, so carry over what's likely to be the same.
-function startNextShirt({ type, size, year, status, group }) {
-  fillInventoryForm(null, { type, size, year, status, group });
+function startNextShirt({
+  program, type, size, year, status, group,
+}) {
+  fillInventoryForm(null, { program, type, size, year, status, group });
   $('invTeam').focus();
   rememberFormState();
 }
@@ -820,7 +840,7 @@ subscribe('inventory', (items) => {
    ===================================================================== */
 
 const WISHLIST_FIELDS = [
-  ['wishTeam', 'team'], ['wishName', 'name'], ['wishYear', 'year'],
+  ['wishProgram', 'program'], ['wishTeam', 'team'], ['wishName', 'name'], ['wishYear', 'year'],
   ['wishSize', 'size'], ['wishType', 'type'], ['wishColor', 'color'],
   ['wishTrade', 'trade'], ['wishNotes', 'notes'], ['wishRegion', 'region'],
 ];
@@ -834,7 +854,7 @@ function wishlistCardHTML(item) {
     <div class="card" data-id="${item.id}">
       ${photoCellHTML(item)}
       <div class="card-body">
-        <h3 class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></h3>
+        <h3 class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">${escapeHtml(teamLabel(item))}</span></h3>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
         <div class="badges">
           ${item.trade ? `<span class="badge badge-special">Want: ${escapeHtml(item.trade)}${/^\d+$/.test(item.trade) ? '/10' : ''}</span>` : ''}
@@ -868,7 +888,7 @@ wishlistGridEl.addEventListener('click', async (e) => {
   if (copyBtn) {
     const item = wishlistItems.find((i) => i.id === copyBtn.dataset.copyOffer);
     try {
-      await navigator.clipboard.writeText(offerText(item, location.origin + location.pathname));
+      await navigator.clipboard.writeText(offerText({ ...item, program: programOf(item) }, location.origin + location.pathname));
       showToast('Trade offer copied. Paste it anywhere!');
     } catch (err) {
       showToast(`Couldn't copy: ${err.message}`, true);
@@ -886,7 +906,7 @@ function openWishlistModal(id) {
   $('wishlistId').value = id || '';
   $('wishlistModalTitle').textContent = id ? 'Edit Wishlist Item' : 'Add Wishlist Item';
   $('wishlistDeleteBtn').style.display = id ? '' : 'none';
-  setFormValues(WISHLIST_FIELDS, item);
+  setFormValues(WISHLIST_FIELDS, item, { program: item ? programOf(item) : 'FRC' });
   showPickedChips($('wishlistForm'));
   resetWishlistAutofill();
   startPhotoDraft(item);

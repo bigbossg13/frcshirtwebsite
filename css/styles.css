@@ -426,6 +426,10 @@ table.trades-table tr:last-child td { border-bottom: none; }
 }
 .form-field textarea { resize: vertical; min-height: 3.5rem; }
 
+.team-entry { display: flex; gap: 0.35rem; }
+.form-field .team-entry select { flex: none; width: 5rem; }
+.form-field .team-entry input { flex: 1; min-width: 0; }
+
 .field-hint {
   margin: 0 0 0.6rem;
   font-size: 0.8rem;
@@ -594,6 +598,8 @@ table.trades-table tr:last-child td { border-bottom: none; }
 }
 .toast.show { opacity: 1; }
 .toast.error { background: var(--red); }
+/* Out of the way of the Save buttons. */
+body:has(.modal-overlay.open) .toast { top: 1rem; bottom: auto; }
 
 .hint {
   font-size: 0.8rem;

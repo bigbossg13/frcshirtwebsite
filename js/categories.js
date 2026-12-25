@@ -1,11 +1,9 @@
 // FRC teams by home region, looked up on The Blue Alliance in December 2026.
-// FTC teams aren't listed there; the ones below come from the "PNW Shirts" sheet.
 // These cover the imported sheet. The add form fills in Region for everything newer.
 const REGION_TEAMS = {
   'Pacific Northwest': [
     360, 847, 955, 1778, 1899, 1983, 2046, 2147, 2374, 2412, 2733, 2910, 2928, 2976, 3636,
     4488, 4513, 4980, 5468, 5803, 6343, 7034, 7461, 9036, 9442, 9450,
-    11970, 23383, 23511, // FTC
   ],
   California: [254, 330, 971, 973, 1323, 1678, 4144, 6665],
   Texas: [118, 148, 1477, 3005],
@@ -18,9 +16,17 @@ const REGION_TEAMS = {
   Netherlands: [4481],
 };
 
-const TEAM_REGION = new Map(
-  Object.entries(REGION_TEAMS).flatMap(([region, teams]) => teams.map((team) => [String(team), region])),
+const FTC_REGION_TEAMS = { 'Pacific Northwest': [11970, 23383, 23511] };
+
+const byTeamNumber = (regionTeams) => new Map(
+  Object.entries(regionTeams).flatMap(([region, teams]) => teams.map((team) => [String(team), region])),
 );
+const TEAM_REGION = { FRC: byTeamNumber(REGION_TEAMS), FTC: byTeamNumber(FTC_REGION_TEAMS) };
+
+// FRC and FTC reuse the same numbers. Shirts from the original sheet say "FTC" in their notes.
+export function programOf(item) {
+  return item.program || (/^FTC\b/.test(item.notes || '') ? 'FTC' : 'FRC');
+}
 
 const EVENTS = 'Events & Programs';
 const COLLABS = 'Cross-Region Collabs';
@@ -32,7 +38,7 @@ export function regionsOf(item) {
   if (item.region) return item.region.split(' / ');
   const teams = item.team.match(/\d+/g);
   if (!teams) return [EVENTS];
-  const regions = [...new Set(teams.map((team) => TEAM_REGION.get(team)).filter(Boolean))];
+  const regions = [...new Set(teams.map((team) => TEAM_REGION[programOf(item)].get(team)).filter(Boolean))];
   return regions.length ? regions : [NOT_SET];
 }
 

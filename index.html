@@ -184,7 +184,10 @@
       <div class="form-row">
         <div class="form-field">
           <label for="invTeam">Team #</label>
-          <input type="text" id="invTeam" required autocomplete="off" aria-describedby="invTeamHint" />
+          <div class="team-entry">
+            <select id="invProgram" aria-label="Program"><option>FRC</option><option>FTC</option></select>
+            <input type="text" id="invTeam" required autocomplete="off" aria-describedby="invTeamHint" />
+          </div>
         </div>
         <div class="form-field">
           <label for="invName">Team Name</label>
@@ -270,7 +273,10 @@
       <div class="form-row">
         <div class="form-field">
           <label for="wishTeam">Team #</label>
-          <input type="text" id="wishTeam" required autocomplete="off" aria-describedby="wishTeamHint" />
+          <div class="team-entry">
+            <select id="wishProgram" aria-label="Program"><option>FRC</option><option>FTC</option></select>
+            <input type="text" id="wishTeam" required autocomplete="off" aria-describedby="wishTeamHint" />
+          </div>
         </div>
         <div class="form-field">
           <label for="wishName">Team Name</label>

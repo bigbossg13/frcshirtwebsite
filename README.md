@@ -17,7 +17,7 @@ a shared catalog everyone who visits can see.
 - Show only the shirts that are **Available to trade** (Status filter)
 - Every tab has its own link, e.g. `#wishlist`
 - Group or filter by region and apparel type
-- Quick adding: type a team number and the name and region fill in, tap to pick type, size, and
+- Quick adding: type an FRC or FTC team number and the name and region fill in, tap to pick type, size, and
   year, then use **Save & add another** to keep going
 - Wishlist items show how badly they're wanted, e.g. "Want: 9/10"
 - Up to 6 photos per shirt, shrunk automatically before upload
@@ -104,6 +104,7 @@ js/app.js            App logic: auth, Firestore reads/writes, rendering
 js/categories.js     Team regions and apparel types used for grouping and filters
 js/team-lookup.js    Finds a team's name and region for the add forms
 js/teams.json        Every FRC team's name and region, from The Blue Alliance
+js/teams-ftc.json    Every FTC team's name and region, from FTCScout
 js/images.js         Shrinks photos before upload
 js/utils.js          Sorting, CSV export, trade offer text, "New" badge
 js/seed-data.js      One-time import data transcribed from the original sheet
