@@ -12,7 +12,11 @@ a shared catalog everyone who visits can see.
 
 ## Features
 
-- Search, filter, and sort by team number, name, or newest added
+- Search and sort by team number, name, or newest added
+- Group or filter by region and apparel type
+- Quick adding: type a team number and the name and region fill in, tap to pick type, size, and
+  year, then use **Save & add another** to keep going
+- Wishlist items show how badly they're wanted, e.g. "Want: 9/10"
 - Up to 6 photos per shirt, shrunk automatically before upload
 - "New" badge on anything added in the last 14 days (the original sheet import doesn't count)
 - **Copy trade offer** button on wishlist items, for pasting into Discord or GroupMe
@@ -94,6 +98,9 @@ index.html          Page markup for all three tabs + modals
 css/styles.css       Styling
 js/firebase-config.js  Your Firebase project config (fill this in, see step 2)
 js/app.js            App logic: auth, Firestore reads/writes, rendering
+js/categories.js     Team regions and apparel types used for grouping and filters
+js/team-lookup.js    Finds a team's name and region for the add forms
+js/teams.json        Every FRC team's name and region, from The Blue Alliance
 js/images.js         Shrinks photos before upload
 js/utils.js          Sorting, CSV export, trade offer text, "New" badge
 js/seed-data.js      One-time import data transcribed from the original sheet

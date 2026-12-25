@@ -37,7 +37,7 @@ export function sortItems(items, sortKey) {
 }
 
 const CSV_COLUMNS = [
-  ['Collection', 'group'], ['Team', 'team'], ['Name', 'name'], ['Year', 'year'],
+  ['Sheet', 'group'], ['Region', 'region'], ['Team', 'team'], ['Name', 'name'], ['Year', 'year'],
   ['Size', 'size'], ['Type', 'type'], ['Color', 'color'], ['Status', 'status'],
   ['NAM', 'nam'], ['Notes', 'notes'],
 ];

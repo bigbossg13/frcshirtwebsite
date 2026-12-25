@@ -1,6 +1,10 @@
 import { firebaseConfig } from './firebase-config.js';
 import { seedInventory, seedWishlist, seedTrades } from './seed-data.js';
 import { compressPhoto, makeThumb } from './images.js';
+import {
+  apparelOf, orderApparel, orderRegions, regionHeading, regionsOf,
+} from './categories.js';
+import { loadTeamList, lookUpTeam } from './team-lookup.js';
 import { escapeHtml, isNew, offerText, sortItems, toCsv } from './utils.js';
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
@@ -35,11 +39,7 @@ let inventoryItems = [];
 let wishlistItems = [];
 let tradeItems = [];
 
-const GROUP_ORDER = ["Kai's Inventory Sheet", 'PNW Shirts', 'Other Shirts', 'Event Shirts'];
-const groupSortKey = (g) => {
-  const idx = GROUP_ORDER.indexOf(g);
-  return idx === -1 ? 999 : idx;
-};
+const SHEET_ORDER = ["Kai's Inventory Sheet", 'PNW Shirts', 'Other Shirts', 'Event Shirts'];
 
 function metaLine(parts) {
   return parts.filter(Boolean).map(escapeHtml).join(' &middot; ');
@@ -55,13 +55,13 @@ function statusBadgeClass(status) {
 }
 
 function photoCellHTML(item) {
-  if (!item.thumb) return '<div class="no-photo">No photo yet</div>';
+  if (!item.thumb) return '';
   const count = item.photoIds.length;
-  return `
+  return `<div class="card-photo">
     <button type="button" class="photo-btn" data-photo-ids="${escapeHtml(item.photoIds.join(','))}" aria-label="View photos of ${escapeHtml(item.name)}">
       <img src="${escapeHtml(item.thumb)}" alt="${escapeHtml(item.name)} ${escapeHtml(item.type)}">
       ${count > 1 ? `<span class="photo-count">${count} photos</span>` : ''}
-    </button>`;
+    </button></div>`;
 }
 
 const newBadgeHTML = (item) => (isNew(item) ? '<span class="badge badge-new">New</span>' : '');
@@ -69,6 +69,63 @@ const countLabel = (n) => `${n} item${n === 1 ? '' : 's'}`;
 
 function matchesSearch(item, search) {
   return `${item.team} ${item.name} ${item.notes || ''}`.toLowerCase().includes(search.trim().toLowerCase());
+}
+
+/* ---------- filters and grouping ---------- */
+function countBy(items, namesOf) {
+  const counts = new Map();
+  items.forEach((item) => namesOf(item).forEach((name) => counts.set(name, (counts.get(name) || 0) + 1)));
+  return counts;
+}
+
+function fillFilter(selectEl, allLabel, counts, names) {
+  const previous = selectEl.value;
+  selectEl.innerHTML = `<option value="">${allLabel}</option>`
+    + names.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)} (${counts.get(name)})</option>`).join('');
+  if (names.includes(previous)) selectEl.value = previous;
+}
+
+function fillCategoryFilters(prefix, items) {
+  const regions = countBy(items, regionsOf);
+  const apparel = countBy(items, (item) => [apparelOf(item)]);
+  fillFilter($(`${prefix}RegionFilter`), 'All regions', regions, orderRegions(regions));
+  fillFilter($(`${prefix}TypeFilter`), 'All apparel', apparel, orderApparel(apparel));
+}
+
+function matchesFilters(prefix, item) {
+  const region = $(`${prefix}RegionFilter`).value;
+  const type = $(`${prefix}TypeFilter`).value;
+  return (!region || regionsOf(item).includes(region))
+    && (!type || apparelOf(item) === type)
+    && matchesSearch(item, $(`${prefix}Search`).value);
+}
+
+const emptyStateHTML = (message) => `
+  <div class="empty-state">
+    <p>${message}</p>
+    <button type="button" class="btn btn-secondary" data-clear-filters>Clear search and filters</button>
+  </div>`;
+
+function setUpToolbar(prefix, render) {
+  const toolbar = $(`${prefix}Toolbar`);
+  const toggle = toolbar.querySelector('.filter-toggle');
+  const filters = [...toolbar.querySelectorAll('.filters select[data-filter]')];
+  const update = () => {
+    const active = filters.filter((el) => el.value).length;
+    toggle.textContent = active ? `Filters (${active})` : 'Filters';
+    render();
+  };
+  $(`${prefix}Search`).addEventListener('input', update);
+  toolbar.querySelectorAll('.filters select').forEach((el) => el.addEventListener('change', update));
+  toggle.addEventListener('click', () => {
+    toggle.setAttribute('aria-expanded', String(toolbar.classList.toggle('filters-open')));
+  });
+  $(`tab-${prefix}`).addEventListener('click', (e) => {
+    if (!e.target.closest('[data-clear-filters]')) return;
+    $(`${prefix}Search`).value = '';
+    filters.forEach((el) => { el.value = ''; });
+    update();
+  });
 }
 
 /* ---------- declarative form <-> record field maps ---------- */
@@ -105,8 +162,22 @@ function showToast(msg, isError = false) {
 }
 
 /* ---------- modals ---------- */
-function openModal(id) { $(id).classList.add('open'); }
-function closeModal(id) { $(id).classList.remove('open'); }
+// While a dialog is open the page behind it is inert, so Tab can't wander out of it.
+let focusBeforeModal = null;
+const pageEls = document.querySelectorAll('header, nav, main, footer');
+
+function openModal(id, focusEl = $(id).querySelector('[role="dialog"]')) {
+  focusBeforeModal = document.activeElement;
+  $(id).classList.add('open');
+  pageEls.forEach((el) => { el.inert = true; });
+  focusEl.focus();
+}
+
+function closeModal(id) {
+  $(id).classList.remove('open');
+  pageEls.forEach((el) => { el.inert = false; });
+  focusBeforeModal?.focus();
+}
 
 document.querySelectorAll('[data-close]').forEach((btn) => {
   btn.addEventListener('click', () => closeModal(btn.dataset.close));
@@ -191,6 +262,10 @@ $('lightbox').addEventListener('click', (e) => {
   if (!e.target.closest('.lightbox-nav')) closeModal('lightbox');
 });
 
+function setSaveDisabled(form, disabled) {
+  form.querySelectorAll('[type="submit"]').forEach((btn) => { btn.disabled = disabled; });
+}
+
 // Photos in the open edit form: saved ones have an id, newly picked ones don't yet.
 const MAX_PHOTOS = 6;
 let photoDraft = [];
@@ -226,9 +301,8 @@ document.querySelectorAll('.photo-input').forEach((input) => {
   input.addEventListener('change', async () => {
     const files = [...input.files];
     const draft = photoDraft;
-    const saveBtn = input.form.querySelector('[type="submit"]');
     input.value = '';
-    saveBtn.disabled = true;
+    setSaveDisabled(input.form, true);
     try {
       for (const file of files) {
         if (draft.length >= MAX_PHOTOS) throw new Error(`Each item can have up to ${MAX_PHOTOS} photos.`);
@@ -238,7 +312,7 @@ document.querySelectorAll('.photo-input').forEach((input) => {
     } catch (err) {
       showToast(err.message, true);
     } finally {
-      saveBtn.disabled = false;
+      setSaveDisabled(input.form, false);
     }
   });
 });
@@ -271,9 +345,13 @@ async function stagePhotos(batch) {
 /* ---------- tabs ---------- */
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach((b) => {
+      b.classList.remove('active');
+      b.removeAttribute('aria-current');
+    });
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
     btn.classList.add('active');
+    btn.setAttribute('aria-current', 'true');
     $(`tab-${btn.dataset.tab}`).classList.add('active');
   });
 });
@@ -351,12 +429,80 @@ $('importSeedBtn').addEventListener('click', async () => {
   }
 });
 
+/* ---------- quick entry in the add forms ---------- */
+const thisYear = new Date().getFullYear();
+const QUICK_PICKS = {
+  Type: ['T-Shirt', 'Hoodie', 'Long Sleeve', 'Polo', 'Jacket', 'Hat'],
+  Size: ['S', 'M', 'L', 'XL', '2XL', '3XL', 'N/A'],
+  Year: [0, 1, 2, 3, 4].map((ago) => String(thisYear - ago)),
+};
+
+function showPickedChips(form) {
+  form.querySelectorAll('.chips').forEach((chips) => {
+    chips.querySelectorAll('button').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.textContent === $(chips.dataset.for).value));
+    });
+  });
+}
+
+document.querySelectorAll('.chips').forEach((chips) => {
+  const input = $(chips.dataset.for);
+  chips.innerHTML = QUICK_PICKS[chips.dataset.picks]
+    .map((value) => `<button type="button" class="chip">${value}</button>`).join('');
+  chips.addEventListener('click', (e) => {
+    const btn = e.target.closest('.chip');
+    if (!btn) return;
+    input.value = input.value === btn.textContent ? '' : btn.textContent;
+    showPickedChips(input.form);
+  });
+  input.addEventListener('input', () => showPickedChips(input.form));
+});
+
+// Fills in name and region from the team number, but never replaces something typed by hand.
+function setUpTeamAutofill(prefix) {
+  const teamEl = $(`${prefix}Team`);
+  const hintEl = $(`${prefix}TeamHint`);
+  const targets = { name: $(`${prefix}Name`), region: $(`${prefix}Region`) };
+  let filled = {};
+
+  teamEl.addEventListener('input', async () => {
+    const team = teamEl.value.trim();
+    let found = { name: '', region: '' };
+    let hint = '';
+    if (/\d/.test(team)) {
+      try {
+        found = await lookUpTeam(team);
+        hint = [found.name, found.region].filter(Boolean).join(', ');
+        hint = hint ? `FRC team found: ${hint}` : 'Not an FRC team we know. Type the name yourself.';
+      } catch {
+        hint = "Couldn't load the team list. Type the name yourself.";
+      }
+      if (teamEl.value.trim() !== team) return; // typed more while looking this one up
+      const owned = [...inventoryItems, ...wishlistItems].find((item) => item.team === team);
+      if (owned) found = { name: owned.name, region: owned.region || found.region };
+    }
+    hintEl.textContent = hint;
+    Object.entries(targets).forEach(([key, el]) => {
+      if (el.value && el.value !== filled[key]) return;
+      el.value = found[key];
+      filled[key] = found[key];
+    });
+  });
+
+  return function resetAutofill() {
+    filled = {};
+    hintEl.textContent = '';
+    loadTeamList().then(({ regions }) => {
+      $('regionOptions').innerHTML = regions.map((name) => `<option value="${escapeHtml(name)}">`).join('');
+    }, () => {}); // the hint reports this when a team number is typed
+  };
+}
+
 /* ---------- shared record save/delete (inventory, wishlist, trades) ---------- */
 async function saveRecord({
-  collectionName, idElId, formId, fields, hasPhotos, modalId, successMsg,
+  collectionName, idElId, formId, fields, hasPhotos, modalId, successMsg, addAnother,
 }) {
-  const saveBtn = $(formId).querySelector('[type="submit"]');
-  saveBtn.disabled = true;
+  setSaveDisabled($(formId), true);
   try {
     const id = $(idElId).value;
     const batch = writeBatch(db);
@@ -368,12 +514,13 @@ async function saveRecord({
       batch.set(doc(collection(db, collectionName)), { ...data, createdAt: serverTimestamp() });
     }
     await batch.commit();
-    closeModal(modalId);
+    if (addAnother) addAnother(data);
+    else closeModal(modalId);
     showToast(successMsg);
   } catch (err) {
     showToast(`Save failed: ${err.message}`, true);
   } finally {
-    saveBtn.disabled = false;
+    setSaveDisabled($(formId), false);
   }
 }
 
@@ -399,45 +546,43 @@ async function deleteRecord({
    ===================================================================== */
 
 const INVENTORY_FIELDS = [
-  ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'],
+  ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'], ['invRegion', 'region'],
   ['invYear', 'year'], ['invSize', 'size'], ['invType', 'type'],
   ['invColor', 'color'], ['invStatus', 'status'], ['invNam', 'nam'],
   ['invNotes', 'notes'],
 ];
 
-const inventorySearchEl = $('inventorySearch');
-const inventoryGroupFilterEl = $('inventoryGroupFilter');
 const inventoryStatusFilterEl = $('inventoryStatusFilter');
+const inventoryGroupByEl = $('inventoryGroupBy');
 const inventorySortEl = $('inventorySort');
 const inventoryContainerEl = $('inventoryContainer');
 
-inventorySearchEl.addEventListener('input', renderInventory);
-[inventoryGroupFilterEl, inventoryStatusFilterEl, inventorySortEl].forEach((el) => {
-  el.addEventListener('change', renderInventory);
-});
+setUpToolbar('inventory', renderInventory);
+
+const sheetOf = (item) => item.group || 'Other';
+const sheetRank = (name) => (SHEET_ORDER.includes(name) ? SHEET_ORDER.indexOf(name) : SHEET_ORDER.length);
+const orderSheets = (counts) => [...counts.keys()]
+  .sort((a, b) => sheetRank(a) - sheetRank(b) || a.localeCompare(b));
+
+const GROUPINGS = {
+  region: { headingOf: regionHeading, order: orderRegions },
+  type: { headingOf: apparelOf, order: orderApparel },
+  sheet: { headingOf: sheetOf, order: orderSheets },
+};
 
 function populateInventoryFilterOptions() {
-  const groups = [...new Set(inventoryItems.map((i) => i.group).filter(Boolean))]
-    .sort((a, b) => groupSortKey(a) - groupSortKey(b) || a.localeCompare(b));
-  const statuses = [...new Set(inventoryItems.map((i) => i.status).filter(Boolean))].sort();
+  fillCategoryFilters('inventory', inventoryItems);
+  const statuses = countBy(inventoryItems, (item) => [item.status].filter(Boolean));
+  fillFilter(inventoryStatusFilterEl, 'All statuses', statuses, [...statuses.keys()].sort());
 
-  const prevGroup = inventoryGroupFilterEl.value;
-  inventoryGroupFilterEl.innerHTML = '<option value="">All collections</option>'
-    + groups.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
-  if (groups.includes(prevGroup)) inventoryGroupFilterEl.value = prevGroup;
-
-  const prevStatus = inventoryStatusFilterEl.value;
-  inventoryStatusFilterEl.innerHTML = '<option value="">All statuses</option>'
-    + statuses.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-  if (statuses.includes(prevStatus)) inventoryStatusFilterEl.value = prevStatus;
-
-  $('groupOptions').innerHTML = groups.map((g) => `<option value="${escapeHtml(g)}">`).join('');
+  const sheets = orderSheets(countBy(inventoryItems, (item) => [sheetOf(item)]));
+  $('groupOptions').innerHTML = sheets.map((name) => `<option value="${escapeHtml(name)}">`).join('');
 }
 
 function inventoryCardHTML(item) {
   return `
     <div class="card" data-id="${item.id}">
-      <div class="card-photo">${photoCellHTML(item)}</div>
+      ${photoCellHTML(item)}
       <div class="card-body">
         <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
@@ -454,11 +599,9 @@ function inventoryCardHTML(item) {
 }
 
 function visibleInventory() {
-  const groupFilter = inventoryGroupFilterEl.value;
-  const statusFilter = inventoryStatusFilterEl.value;
-  const filtered = inventoryItems.filter((item) => (!groupFilter || item.group === groupFilter)
-    && (!statusFilter || item.status === statusFilter)
-    && matchesSearch(item, inventorySearchEl.value));
+  const status = inventoryStatusFilterEl.value;
+  const filtered = inventoryItems.filter((item) => (!status || item.status === status)
+    && matchesFilters('inventory', item));
   return sortItems(filtered, inventorySortEl.value);
 }
 
@@ -467,32 +610,28 @@ function renderInventory() {
   $('inventoryCount').textContent = countLabel(items.length);
 
   if (items.length === 0) {
-    inventoryContainerEl.innerHTML = '<div class="empty-state">No shirts match your filters yet.</div>';
+    inventoryContainerEl.innerHTML = emptyStateHTML('No shirts match.');
     return;
   }
 
-  // Newest-first is one flat list; splitting it by collection would bury new shirts.
+  // Newest-first is one flat list; splitting it into groups would bury new shirts.
   if (inventorySortEl.value === 'newest') {
     inventoryContainerEl.innerHTML = `<div class="grid">${items.map(inventoryCardHTML).join('')}</div>`;
     return;
   }
 
-  const groups = {};
-  items.forEach((item) => {
-    const g = item.group || 'Other';
-    (groups[g] = groups[g] || []).push(item);
-  });
-  const groupNames = Object.keys(groups).sort((a, b) => groupSortKey(a) - groupSortKey(b) || a.localeCompare(b));
-
-  inventoryContainerEl.innerHTML = groupNames.map((g) => `
-    <h2 class="group-heading">${escapeHtml(g)}</h2>
-    <div class="grid">${groups[g].map(inventoryCardHTML).join('')}</div>
+  const { headingOf, order } = GROUPINGS[inventoryGroupByEl.value];
+  const counts = countBy(items, (item) => [headingOf(item)]);
+  inventoryContainerEl.innerHTML = order(counts).map((name) => `
+    <h2 class="group-heading">${escapeHtml(name)} <span class="count-pill">${counts.get(name)}</span></h2>
+    <div class="grid">${items.filter((item) => headingOf(item) === name).map(inventoryCardHTML).join('')}</div>
   `).join('');
 }
 
 $('exportCsvBtn').addEventListener('click', () => {
+  const rows = visibleInventory().map((item) => ({ ...item, region: regionsOf(item).join(' / ') }));
   // The byte-order mark makes Excel read the file as UTF-8.
-  const url = URL.createObjectURL(new Blob(['\uFEFF', toCsv(visibleInventory())], { type: 'text/csv' }));
+  const url = URL.createObjectURL(new Blob(['\uFEFF', toCsv(rows)], { type: 'text/csv' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = `shirt-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -507,18 +646,34 @@ inventoryContainerEl.addEventListener('click', (e) => {
 
 $('addInventoryBtn').addEventListener('click', () => openInventoryModal(null));
 
+const resetInventoryAutofill = setUpTeamAutofill('inv');
+
+function fillInventoryForm(item, defaults = {}) {
+  $('inventoryForm').reset();
+  $('inventoryId').value = item?.id ?? '';
+  $('inventoryModalTitle').textContent = item ? 'Edit Shirt' : 'Add Shirt';
+  $('inventoryDeleteBtn').style.display = item ? '' : 'none';
+  $('inventoryAnotherBtn').hidden = !!item;
+  setFormValues(INVENTORY_FIELDS, item, {
+    group: "Kai's Inventory Sheet",
+    status: 'Tradeable',
+    ...defaults,
+  });
+  showPickedChips($('inventoryForm'));
+  resetInventoryAutofill();
+  startPhotoDraft(item);
+}
+
 function openInventoryModal(id) {
   const item = id ? inventoryItems.find((i) => i.id === id) : null;
-  $('inventoryForm').reset();
-  $('inventoryId').value = id || '';
-  $('inventoryModalTitle').textContent = id ? 'Edit Shirt' : 'Add Shirt';
-  $('inventoryDeleteBtn').style.display = id ? '' : 'none';
-  setFormValues(INVENTORY_FIELDS, item, {
-    group: inventoryGroupFilterEl.value || "Kai's Inventory Sheet",
-    status: 'Tradeable',
-  });
-  startPhotoDraft(item);
-  openModal('inventoryModal');
+  fillInventoryForm(item);
+  openModal('inventoryModal', item ? undefined : $('invTeam'));
+}
+
+// Shirts often get added in batches, so carry over what's likely to be the same.
+function startNextShirt({ type, size, year, status, group }) {
+  fillInventoryForm(null, { type, size, year, status, group });
+  $('invTeam').focus();
 }
 
 $('inventoryForm').addEventListener('submit', (e) => {
@@ -531,6 +686,7 @@ $('inventoryForm').addEventListener('submit', (e) => {
     hasPhotos: true,
     modalId: 'inventoryModal',
     successMsg: 'Shirt saved!',
+    addAnother: e.submitter === $('inventoryAnotherBtn') ? startNextShirt : null,
   });
 });
 
@@ -556,24 +712,22 @@ subscribe('inventory', (items) => {
 const WISHLIST_FIELDS = [
   ['wishTeam', 'team'], ['wishName', 'name'], ['wishYear', 'year'],
   ['wishSize', 'size'], ['wishType', 'type'], ['wishColor', 'color'],
-  ['wishTrade', 'trade'], ['wishNotes', 'notes'],
+  ['wishTrade', 'trade'], ['wishNotes', 'notes'], ['wishRegion', 'region'],
 ];
 
-const wishlistSearchEl = $('wishlistSearch');
 const wishlistGridEl = $('wishlistGrid');
 const wishlistSortEl = $('wishlistSort');
-wishlistSearchEl.addEventListener('input', renderWishlist);
-wishlistSortEl.addEventListener('change', renderWishlist);
+setUpToolbar('wishlist', renderWishlist);
 
 function wishlistCardHTML(item) {
   return `
     <div class="card" data-id="${item.id}">
-      <div class="card-photo">${photoCellHTML(item)}</div>
+      ${photoCellHTML(item)}
       <div class="card-body">
         <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
         <div class="badges">
-          ${item.trade ? `<span class="badge badge-special">Will trade: ${escapeHtml(item.trade)}</span>` : ''}
+          ${item.trade ? `<span class="badge badge-special">Want: ${escapeHtml(item.trade)}${/^\d+$/.test(item.trade) ? '/10' : ''}</span>` : ''}
           ${newBadgeHTML(item)}
         </div>
         ${item.notes ? `<div class="card-notes">${escapeHtml(item.notes)}</div>` : ''}
@@ -586,11 +740,11 @@ function wishlistCardHTML(item) {
 }
 
 function renderWishlist() {
-  const filtered = wishlistItems.filter((item) => matchesSearch(item, wishlistSearchEl.value));
+  const filtered = wishlistItems.filter((item) => matchesFilters('wishlist', item));
   $('wishlistCount').textContent = countLabel(filtered.length);
   wishlistGridEl.innerHTML = filtered.length
     ? sortItems(filtered, wishlistSortEl.value).map(wishlistCardHTML).join('')
-    : '<div class="empty-state">Nothing on the wishlist matches your search.</div>';
+    : emptyStateHTML('Nothing on the wishlist matches.');
 }
 
 wishlistGridEl.addEventListener('click', async (e) => {
@@ -611,6 +765,8 @@ wishlistGridEl.addEventListener('click', async (e) => {
 
 $('addWishlistBtn').addEventListener('click', () => openWishlistModal(null));
 
+const resetWishlistAutofill = setUpTeamAutofill('wish');
+
 function openWishlistModal(id) {
   const item = id ? wishlistItems.find((i) => i.id === id) : null;
   $('wishlistForm').reset();
@@ -618,8 +774,10 @@ function openWishlistModal(id) {
   $('wishlistModalTitle').textContent = id ? 'Edit Wishlist Item' : 'Add Wishlist Item';
   $('wishlistDeleteBtn').style.display = id ? '' : 'none';
   setFormValues(WISHLIST_FIELDS, item);
+  showPickedChips($('wishlistForm'));
+  resetWishlistAutofill();
   startPhotoDraft(item);
-  openModal('wishlistModal');
+  openModal('wishlistModal', item ? undefined : $('wishTeam'));
 }
 
 $('wishlistForm').addEventListener('submit', (e) => {
@@ -646,6 +804,7 @@ $('wishlistDeleteBtn').addEventListener('click', () => deleteRecord({
 
 subscribe('wishlist', (items) => {
   wishlistItems = items;
+  fillCategoryFilters('wishlist', items);
   renderWishlist();
 });
 
@@ -665,13 +824,13 @@ const historyBodyEl = $('historyBody');
 function tradeRowHTML(item) {
   return `
     <tr>
-      <td>${escapeHtml(item.team)}</td>
-      <td>${escapeHtml(item.who)}</td>
-      <td>${escapeHtml(item.tradingFor)}</td>
-      <td>${escapeHtml(item.trading)}</td>
-      <td>${escapeHtml(item.ticket)}</td>
-      <td>${item.confirmed ? 'Yes' : 'Not yet'}</td>
-      <td>${escapeHtml(item.notes)}</td>
+      <td data-label="Team #">${escapeHtml(item.team)}</td>
+      <td data-label="Who">${escapeHtml(item.who)}</td>
+      <td data-label="Trading for">${escapeHtml(item.tradingFor)}</td>
+      <td data-label="Trading away">${escapeHtml(item.trading)}</td>
+      <td data-label="Ticket #">${escapeHtml(item.ticket)}</td>
+      <td data-label="Confirmed?">${item.confirmed ? 'Yes' : 'Not yet'}</td>
+      <td data-label="Notes">${escapeHtml(item.notes)}</td>
       <td class="admin-only">
         <button class="btn btn-primary btn-small" data-complete-trade="${item.id}">Mark as traded</button>
         <button class="btn btn-secondary btn-small" data-edit-trade="${item.id}">Edit</button>
@@ -682,12 +841,12 @@ function tradeRowHTML(item) {
 function historyRowHTML(item) {
   return `
     <tr>
-      <td>${item.completedAt ? item.completedAt.toDate().toLocaleDateString() : ''}</td>
-      <td>${escapeHtml(item.team)}</td>
-      <td>${escapeHtml(item.who)}</td>
-      <td>${escapeHtml(item.tradingFor)}</td>
-      <td>${escapeHtml(item.trading)}</td>
-      <td>${escapeHtml(item.notes)}</td>
+      <td data-label="Finished">${item.completedAt ? item.completedAt.toDate().toLocaleDateString() : ''}</td>
+      <td data-label="Team #">${escapeHtml(item.team)}</td>
+      <td data-label="Who">${escapeHtml(item.who)}</td>
+      <td data-label="Got">${escapeHtml(item.tradingFor)}</td>
+      <td data-label="Gave">${escapeHtml(item.trading)}</td>
+      <td data-label="Notes">${escapeHtml(item.notes)}</td>
       <td class="admin-only"><button class="btn btn-secondary btn-small" data-reopen-trade="${item.id}">Move back to pending</button></td>
     </tr>`;
 }
