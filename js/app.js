@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { seedInventory, seedWishlist, seedTrades } from './seed-data.js';
 import { compressPhoto, makeThumb } from './images.js';
 import {
-  apparelOf, orderApparel, orderRegions, regionHeading, regionsOf,
+  apparelOf, orderApparel, orderRegions, programOf, regionHeading, regionsOf,
 } from './categories.js';
 import { loadTeamList, lookUpTeam } from './team-lookup.js';
 import { escapeHtml, isNew, offerText, sortItems, toCsv } from './utils.js';
@@ -58,7 +58,7 @@ function photoCellHTML(item) {
   if (!item.thumb) return '';
   const count = item.photoIds.length;
   return `<div class="card-photo">
-    <button type="button" class="photo-btn" data-photo-ids="${escapeHtml(item.photoIds.join(','))}" aria-label="View photos of ${escapeHtml(item.name)}">
+    <button type="button" class="photo-btn" data-photo-ids="${escapeHtml(item.photoIds.join(','))}" data-photo-name="${escapeHtml(describeItem(item))}" aria-label="View photos of ${escapeHtml(describeItem(item))}">
       <img src="${escapeHtml(item.thumb)}" alt="${escapeHtml(item.name)} ${escapeHtml(item.type)}">
       ${count > 1 ? `<span class="photo-count">${count} photos</span>` : ''}
     </button></div>`;
@@ -67,8 +67,31 @@ function photoCellHTML(item) {
 const newBadgeHTML = (item) => (isNew(item) ? '<span class="badge badge-new">New</span>' : '');
 const countLabel = (n) => `${n} item${n === 1 ? '' : 's'}`;
 
+// Every word has to match something on the item, in any order. "#2046" works like "2046".
 function matchesSearch(item, search) {
-  return `${item.team} ${item.name} ${item.notes || ''}`.toLowerCase().includes(search.trim().toLowerCase());
+  const text = [programOf(item), item.team, item.name, item.year, item.size, item.type, apparelOf(item),
+    item.color, ...regionsOf(item), item.notes].filter(Boolean).join(' ').toLowerCase();
+  return search.toLowerCase().split(/\s+/).every((word) => text.includes(word.replace(/^#/, '')));
+}
+
+// FRC is the usual case, so only FTC gets spelled out.
+const teamLabel = (item) => (programOf(item) === 'FTC' && /\d/.test(item.team) ? `FTC #${item.team}` : `#${item.team}`);
+const describeItem = (item) => [item.year, item.name, item.type].filter(Boolean).join(' ');
+const forScreenReaders = (text) => `<span class="visually-hidden"> ${escapeHtml(text)}</span>`;
+
+/* ---------- keeping keyboard focus when lists are redrawn ---------- */
+// Redrawing replaces the buttons, so find the new copy of the one that had focus.
+function restoreFocus(el, root = document, fallback = document.querySelector('main')) {
+  const attr = [...el.attributes].find(({ name, value }) => name.startsWith('data-') && value);
+  const target = el.isConnected || !attr ? el : root.querySelector(`[${attr.name}="${CSS.escape(attr.value)}"]`);
+  if (target?.isConnected) target.focus();
+  else fallback.focus({ preventScroll: true });
+}
+
+function redraw(container, html, fallback) {
+  const focused = container.contains(document.activeElement) ? document.activeElement : null;
+  container.innerHTML = html;
+  if (focused) restoreFocus(focused, container, fallback);
 }
 
 /* ---------- filters and grouping ---------- */
@@ -100,7 +123,24 @@ function matchesFilters(prefix, item) {
     && matchesSearch(item, $(`${prefix}Search`).value);
 }
 
-const emptyStateHTML = (message) => `
+// Each collection is 'loading', 'ready', 'offline' or 'failed'.
+const loadState = { inventory: 'loading', wishlist: 'loading', trades: 'loading' };
+
+function loadMessage(collectionName, things) {
+  return {
+    loading: `Loading ${things}&hellip;`,
+    offline: `Couldn't load ${things}. Check your internet connection. They'll show up here once you're back online.`,
+    failed: `Couldn't load ${things}. Refresh the page to try again.`,
+  }[loadState[collectionName]];
+}
+
+function countText(collectionName, n) {
+  if (loadState[collectionName] === 'ready') return countLabel(n);
+  return loadState[collectionName] === 'loading' ? 'Loading\u2026' : 'Not loaded';
+}
+
+const messageHTML = (message) => `<div class="empty-state"><p>${message}</p></div>`;
+const noMatchesHTML = (message) => `
   <div class="empty-state">
     <p>${message}</p>
     <button type="button" class="btn btn-secondary" data-clear-filters>Clear search and filters</button>
@@ -166,31 +206,64 @@ function showToast(msg, isError = false) {
 let focusBeforeModal = null;
 const pageEls = document.querySelectorAll('header, nav, main, footer');
 
+// What the open form held when it was opened, to tell whether closing it would lose anything.
+let formAtOpen = null;
+const EDIT_FORMS = '#inventoryForm, #wishlistForm, #tradeForm';
+
+function formState(form) {
+  const values = [...form.querySelectorAll('input:not([type="file"]), select, textarea')]
+    .map((el) => (el.type === 'checkbox' ? el.checked : el.value));
+  return JSON.stringify([values, photoDraft.map((photo) => photo.id ?? 'new')]);
+}
+
+const openEditForm = () => document.querySelector('.modal-overlay.open')?.querySelector(EDIT_FORMS);
+
+function hasUnsavedChanges() {
+  const form = openEditForm();
+  return !!form && formState(form) !== formAtOpen;
+}
+
+function rememberFormState() {
+  const form = openEditForm();
+  formAtOpen = form ? formState(form) : null;
+}
+
+// For Cancel, the X, Escape and clicks outside the form. Saving uses closeModal directly.
+function dismissModal(id) {
+  if (hasUnsavedChanges() && !confirm("Close without saving? You'll lose what you entered.")) return;
+  closeModal(id);
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (hasUnsavedChanges()) e.preventDefault();
+});
+
 function openModal(id, focusEl = $(id).querySelector('[role="dialog"]')) {
   focusBeforeModal = document.activeElement;
   $(id).classList.add('open');
   pageEls.forEach((el) => { el.inert = true; });
   focusEl.focus();
+  rememberFormState();
 }
 
 function closeModal(id) {
   $(id).classList.remove('open');
   pageEls.forEach((el) => { el.inert = false; });
-  focusBeforeModal?.focus();
+  if (focusBeforeModal) restoreFocus(focusBeforeModal);
 }
 
 document.querySelectorAll('[data-close]').forEach((btn) => {
-  btn.addEventListener('click', () => closeModal(btn.dataset.close));
+  btn.addEventListener('click', () => dismissModal(btn.dataset.close));
 });
 document.querySelectorAll('.modal-overlay').forEach((overlay) => {
   overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeModal(overlay.id);
+    if (e.target === overlay) dismissModal(overlay.id);
   });
 });
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    document.querySelectorAll('.modal-overlay.open, .lightbox.open').forEach((el) => closeModal(el.id));
+    document.querySelectorAll('.modal-overlay.open, .lightbox.open').forEach((el) => dismissModal(el.id));
   }
   if ($('lightbox').classList.contains('open')) {
     if (e.key === 'ArrowLeft') stepLightbox(-1);
@@ -227,14 +300,16 @@ function loadPhoto(id) {
 
 let lightboxIds = [];
 let lightboxIndex = 0;
+let lightboxName = '';
 
 async function showLightboxPhoto() {
   const id = lightboxIds[lightboxIndex];
   const multiple = lightboxIds.length > 1;
   $('lightboxImg').removeAttribute('src');
+  $('lightboxImg').alt = multiple ? `${lightboxName}, photo ${lightboxIndex + 1}` : lightboxName;
   $('lightboxPrev').hidden = !multiple;
   $('lightboxNext').hidden = !multiple;
-  $('lightboxCount').textContent = multiple ? `${lightboxIndex + 1} / ${lightboxIds.length}` : '';
+  $('lightboxCount').textContent = multiple ? `${lightboxIndex + 1} of ${lightboxIds.length}` : '';
   try {
     const data = await loadPhoto(id);
     if (id === lightboxIds[lightboxIndex]) $('lightboxImg').src = data;
@@ -253,7 +328,8 @@ document.addEventListener('click', (e) => {
   if (!btn) return;
   lightboxIds = btn.dataset.photoIds.split(',');
   lightboxIndex = 0;
-  openModal('lightbox');
+  lightboxName = btn.dataset.photoName;
+  openModal('lightbox', $('lightboxClose'));
   showLightboxPhoto();
 });
 $('lightboxPrev').addEventListener('click', () => stepLightbox(-1));
@@ -280,7 +356,7 @@ function renderPhotoDraft() {
         <button type="button" class="btn btn-secondary btn-small" data-remove-photo="${i}" aria-label="Remove photo ${i + 1}">Remove</button>
       </div>
     </div>`).join('');
-  document.querySelectorAll('.photo-tiles').forEach((el) => { el.innerHTML = html; });
+  document.querySelectorAll('.photo-tiles').forEach((el) => redraw(el, html, el.nextElementSibling));
 }
 
 function startPhotoDraft(item) {
@@ -343,21 +419,35 @@ async function stagePhotos(batch) {
 }
 
 /* ---------- tabs ---------- */
-document.querySelectorAll('.tab-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach((b) => {
-      b.classList.remove('active');
-      b.removeAttribute('aria-current');
-    });
-    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
-    btn.classList.add('active');
-    btn.setAttribute('aria-current', 'true');
-    $(`tab-${btn.dataset.tab}`).classList.add('active');
+// The tab is in the address (#wishlist), so it can be shared and survives a refresh.
+function showTabFromAddress() {
+  const links = [...document.querySelectorAll('.tab-btn')];
+  const current = links.find((link) => link.hash === location.hash) ?? links[0];
+  links.forEach((link) => {
+    const active = link === current;
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+    $(`tab-${link.dataset.tab}`).classList.toggle('active', active);
   });
-});
+}
+window.addEventListener('hashchange', showTabFromAddress);
+showTabFromAddress();
 
 /* ---------- auth ---------- */
-$('loginBtn').addEventListener('click', () => openModal('loginModal'));
+const SIGN_IN_ERRORS = {
+  'auth/too-many-requests': 'Too many tries. Wait a few minutes, then try again.',
+  'auth/network-request-failed': "Couldn't connect. Check your internet connection and try again.",
+  'auth/user-disabled': 'This account has been turned off.',
+};
+['invalid-credential', 'wrong-password', 'user-not-found', 'invalid-email'].forEach((code) => {
+  SIGN_IN_ERRORS[`auth/${code}`] = "That email and password don't match. Check both and try again.";
+});
+
+$('loginBtn').addEventListener('click', () => {
+  $('loginError').textContent = '';
+  openModal('loginModal', $('loginEmail'));
+});
 $('logoutBtn').addEventListener('click', () => {
   signOut(auth).then(() => showToast('Signed out'));
 });
@@ -366,13 +456,18 @@ $('loginForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const email = $('loginEmail').value.trim();
   const password = $('loginPassword').value;
+  $('loginError').textContent = '';
+  setSaveDisabled($('loginForm'), true);
   signInWithEmailAndPassword(auth, email, password)
     .then(() => {
       closeModal('loginModal');
       $('loginForm').reset();
       showToast('Signed in');
     })
-    .catch((err) => showToast(`Sign in failed: ${err.message}`, true));
+    .catch((err) => {
+      $('loginError').textContent = SIGN_IN_ERRORS[err.code] ?? `Couldn't sign in (${err.code}). Try again in a minute.`;
+    })
+    .finally(() => setSaveDisabled($('loginForm'), false));
 });
 
 onAuthStateChanged(auth, async (user) => {
@@ -397,9 +492,17 @@ onAuthStateChanged(auth, async (user) => {
 
 /* ---------- live data ---------- */
 function subscribe(collectionName, onItems) {
-  onSnapshot(collection(db, collectionName), (snap) => {
+  onSnapshot(collection(db, collectionName), { includeMetadataChanges: true }, (snap) => {
+    // With no connection, Firestore reports an empty list from its cache.
+    const state = snap.empty && snap.metadata.fromCache ? 'offline' : 'ready';
+    if (state === loadState[collectionName] && !snap.docChanges().length) return;
+    loadState[collectionName] = state;
     onItems(snap.docs.map((d) => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })));
-  }, (err) => showToast(`Couldn't load ${collectionName}: ${err.message}`, true));
+  }, (err) => {
+    console.error(err);
+    loadState[collectionName] = 'failed';
+    onItems([]);
+  });
 }
 
 /* ---------- one-time sheet import ---------- */
@@ -461,24 +564,29 @@ document.querySelectorAll('.chips').forEach((chips) => {
 // Fills in name and region from the team number, but never replaces something typed by hand.
 function setUpTeamAutofill(prefix) {
   const teamEl = $(`${prefix}Team`);
+  const programEl = $(`${prefix}Program`);
   const hintEl = $(`${prefix}TeamHint`);
   const targets = { name: $(`${prefix}Name`), region: $(`${prefix}Region`) };
   let filled = {};
 
-  teamEl.addEventListener('input', async () => {
+  async function fillFromTeam() {
     const team = teamEl.value.trim();
+    const program = programEl.value;
+    const otherProgram = program === 'FRC' ? 'FTC' : 'FRC';
     let found = { name: '', region: '' };
     let hint = '';
     if (/\d/.test(team)) {
       try {
-        found = await lookUpTeam(team);
+        found = await lookUpTeam(team, program);
         hint = [found.name, found.region].filter(Boolean).join(', ');
-        hint = hint ? `FRC team found: ${hint}` : 'Not an FRC team we know. Type the name yourself.';
+        hint = hint ? `${program} team found: ${hint}`
+          : `No ${program} team found. If it's an ${otherProgram} team, switch to ${otherProgram}. Otherwise, type the name yourself.`;
       } catch {
         hint = "Couldn't load the team list. Type the name yourself.";
       }
-      if (teamEl.value.trim() !== team) return; // typed more while looking this one up
-      const owned = [...inventoryItems, ...wishlistItems].find((item) => item.team === team);
+      // The form changed while looking this one up.
+      if (teamEl.value.trim() !== team || programEl.value !== program) return;
+      const owned = [...inventoryItems, ...wishlistItems].find((item) => item.team === team && programOf(item) === program);
       if (owned) found = { name: owned.name, region: owned.region || found.region };
     }
     hintEl.textContent = hint;
@@ -487,14 +595,24 @@ function setUpTeamAutofill(prefix) {
       el.value = found[key];
       filled[key] = found[key];
     });
+  }
+
+  function offerRegions() {
+    loadTeamList(programEl.value).then(({ regions }) => {
+      $('regionOptions').innerHTML = regions.map((name) => `<option value="${escapeHtml(name)}">`).join('');
+    }, () => {}); // the hint reports this when a team number is typed
+  }
+
+  teamEl.addEventListener('input', fillFromTeam);
+  programEl.addEventListener('change', () => {
+    offerRegions();
+    fillFromTeam();
   });
 
   return function resetAutofill() {
     filled = {};
     hintEl.textContent = '';
-    loadTeamList().then(({ regions }) => {
-      $('regionOptions').innerHTML = regions.map((name) => `<option value="${escapeHtml(name)}">`).join('');
-    }, () => {}); // the hint reports this when a team number is typed
+    offerRegions();
   };
 }
 
@@ -524,11 +642,13 @@ async function saveRecord({
   }
 }
 
+const describeForDelete = (item) => `${describeItem(item)} (${teamLabel(item)})${item.photoIds?.length ? ' and its photos' : ''}`;
+
 async function deleteRecord({
-  collectionName, idElId, hasPhotos, modalId, confirmMsg, successMsg,
+  collectionName, idElId, hasPhotos, modalId, describe, successMsg,
 }) {
   const id = $(idElId).value;
-  if (!id || !confirm(confirmMsg)) return;
+  if (!id || !confirm(`Delete ${describe(id)}? This can't be undone.`)) return;
   try {
     const batch = writeBatch(db);
     batch.delete(doc(db, collectionName, id));
@@ -546,7 +666,7 @@ async function deleteRecord({
    ===================================================================== */
 
 const INVENTORY_FIELDS = [
-  ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'], ['invRegion', 'region'],
+  ['invProgram', 'program'], ['invTeam', 'team'], ['invName', 'name'], ['invGroup', 'group'], ['invRegion', 'region'],
   ['invYear', 'year'], ['invSize', 'size'], ['invType', 'type'],
   ['invColor', 'color'], ['invStatus', 'status'], ['invNam', 'nam'],
   ['invNotes', 'notes'],
@@ -556,6 +676,9 @@ const inventoryStatusFilterEl = $('inventoryStatusFilter');
 const inventoryGroupByEl = $('inventoryGroupBy');
 const inventorySortEl = $('inventorySort');
 const inventoryContainerEl = $('inventoryContainer');
+
+const AVAILABLE = 'Available to trade';
+const isAvailable = (item) => statusBadgeClass(item.status) !== 'badge-not';
 
 setUpToolbar('inventory', renderInventory);
 
@@ -573,7 +696,9 @@ const GROUPINGS = {
 function populateInventoryFilterOptions() {
   fillCategoryFilters('inventory', inventoryItems);
   const statuses = countBy(inventoryItems, (item) => [item.status].filter(Boolean));
-  fillFilter(inventoryStatusFilterEl, 'All statuses', statuses, [...statuses.keys()].sort());
+  const statusNames = [...statuses.keys()].sort();
+  statuses.set(AVAILABLE, inventoryItems.filter(isAvailable).length);
+  fillFilter(inventoryStatusFilterEl, 'All statuses', statuses, [AVAILABLE, ...statusNames]);
 
   const sheets = orderSheets(countBy(inventoryItems, (item) => [sheetOf(item)]));
   $('groupOptions').innerHTML = sheets.map((name) => `<option value="${escapeHtml(name)}">`).join('');
@@ -584,7 +709,7 @@ function inventoryCardHTML(item) {
     <div class="card" data-id="${item.id}">
       ${photoCellHTML(item)}
       <div class="card-body">
-        <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
+        <h3 class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">${escapeHtml(teamLabel(item))}</span></h3>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
         <div class="badges">
           <span class="badge ${statusBadgeClass(item.status)}">${escapeHtml(item.status || 'Unknown')}</span>
@@ -592,7 +717,7 @@ function inventoryCardHTML(item) {
         </div>
         ${item.notes ? `<div class="card-notes">${escapeHtml(item.notes)}</div>` : ''}
         <div class="card-footer admin-only flex">
-          <button class="btn btn-secondary btn-small" data-edit-inventory="${item.id}">Edit / Photos</button>
+          <button class="btn btn-secondary btn-small" data-edit-inventory="${item.id}">Edit / Photos${forScreenReaders(describeItem(item))}</button>
         </div>
       </div>
     </div>`;
@@ -600,36 +725,37 @@ function inventoryCardHTML(item) {
 
 function visibleInventory() {
   const status = inventoryStatusFilterEl.value;
-  const filtered = inventoryItems.filter((item) => (!status || item.status === status)
-    && matchesFilters('inventory', item));
+  const matchesStatus = (item) => !status || (status === AVAILABLE ? isAvailable(item) : item.status === status);
+  const filtered = inventoryItems.filter((item) => matchesStatus(item) && matchesFilters('inventory', item));
   return sortItems(filtered, inventorySortEl.value);
 }
 
 function renderInventory() {
   const items = visibleInventory();
-  $('inventoryCount').textContent = countLabel(items.length);
+  $('inventoryCount').textContent = countText('inventory', items.length);
 
   if (items.length === 0) {
-    inventoryContainerEl.innerHTML = emptyStateHTML('No shirts match.');
+    const message = loadMessage('inventory', 'the shirts') ?? (inventoryItems.length ? null : 'No shirts yet.');
+    redraw(inventoryContainerEl, message ? messageHTML(message) : noMatchesHTML('No shirts match.'));
     return;
   }
 
   // Newest-first is one flat list; splitting it into groups would bury new shirts.
   if (inventorySortEl.value === 'newest') {
-    inventoryContainerEl.innerHTML = `<div class="grid">${items.map(inventoryCardHTML).join('')}</div>`;
+    redraw(inventoryContainerEl, `<div class="grid">${items.map(inventoryCardHTML).join('')}</div>`);
     return;
   }
 
   const { headingOf, order } = GROUPINGS[inventoryGroupByEl.value];
   const counts = countBy(items, (item) => [headingOf(item)]);
-  inventoryContainerEl.innerHTML = order(counts).map((name) => `
+  redraw(inventoryContainerEl, order(counts).map((name) => `
     <h2 class="group-heading">${escapeHtml(name)} <span class="count-pill">${counts.get(name)}</span></h2>
     <div class="grid">${items.filter((item) => headingOf(item) === name).map(inventoryCardHTML).join('')}</div>
-  `).join('');
+  `).join(''));
 }
 
 $('exportCsvBtn').addEventListener('click', () => {
-  const rows = visibleInventory().map((item) => ({ ...item, region: regionsOf(item).join(' / ') }));
+  const rows = visibleInventory().map((item) => ({ ...item, program: programOf(item), region: regionsOf(item).join(' / ') }));
   // The byte-order mark makes Excel read the file as UTF-8.
   const url = URL.createObjectURL(new Blob(['\uFEFF', toCsv(rows)], { type: 'text/csv' }));
   const link = document.createElement('a');
@@ -657,6 +783,7 @@ function fillInventoryForm(item, defaults = {}) {
   setFormValues(INVENTORY_FIELDS, item, {
     group: "Kai's Inventory Sheet",
     status: 'Tradeable',
+    program: item ? programOf(item) : 'FRC',
     ...defaults,
   });
   showPickedChips($('inventoryForm'));
@@ -671,9 +798,12 @@ function openInventoryModal(id) {
 }
 
 // Shirts often get added in batches, so carry over what's likely to be the same.
-function startNextShirt({ type, size, year, status, group }) {
-  fillInventoryForm(null, { type, size, year, status, group });
+function startNextShirt({
+  program, type, size, year, status, group,
+}) {
+  fillInventoryForm(null, { program, type, size, year, status, group });
   $('invTeam').focus();
+  rememberFormState();
 }
 
 $('inventoryForm').addEventListener('submit', (e) => {
@@ -695,7 +825,7 @@ $('inventoryDeleteBtn').addEventListener('click', () => deleteRecord({
   idElId: 'inventoryId',
   hasPhotos: true,
   modalId: 'inventoryModal',
-  confirmMsg: 'Delete this shirt from the inventory?',
+  describe: (id) => describeForDelete(inventoryItems.find((item) => item.id === id)),
   successMsg: 'Shirt deleted',
 }));
 
@@ -710,7 +840,7 @@ subscribe('inventory', (items) => {
    ===================================================================== */
 
 const WISHLIST_FIELDS = [
-  ['wishTeam', 'team'], ['wishName', 'name'], ['wishYear', 'year'],
+  ['wishProgram', 'program'], ['wishTeam', 'team'], ['wishName', 'name'], ['wishYear', 'year'],
   ['wishSize', 'size'], ['wishType', 'type'], ['wishColor', 'color'],
   ['wishTrade', 'trade'], ['wishNotes', 'notes'], ['wishRegion', 'region'],
 ];
@@ -724,7 +854,7 @@ function wishlistCardHTML(item) {
     <div class="card" data-id="${item.id}">
       ${photoCellHTML(item)}
       <div class="card-body">
-        <div class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">#${escapeHtml(item.team)}</span></div>
+        <h3 class="card-title"><span>${escapeHtml(item.name)}</span><span class="team-num">${escapeHtml(teamLabel(item))}</span></h3>
         <div class="card-meta">${metaLine([item.year, item.size, item.type, item.color])}</div>
         <div class="badges">
           ${item.trade ? `<span class="badge badge-special">Want: ${escapeHtml(item.trade)}${/^\d+$/.test(item.trade) ? '/10' : ''}</span>` : ''}
@@ -732,8 +862,8 @@ function wishlistCardHTML(item) {
         </div>
         ${item.notes ? `<div class="card-notes">${escapeHtml(item.notes)}</div>` : ''}
         <div class="card-footer">
-          <button class="btn btn-secondary btn-small" data-copy-offer="${item.id}">Copy trade offer</button>
-          <button class="btn btn-secondary btn-small admin-only inline" data-edit-wishlist="${item.id}">Edit / Photos</button>
+          <button class="btn btn-secondary btn-small" data-copy-offer="${item.id}">Copy trade offer${forScreenReaders(`for ${describeItem(item)}`)}</button>
+          <button class="btn btn-secondary btn-small admin-only inline" data-edit-wishlist="${item.id}">Edit / Photos${forScreenReaders(describeItem(item))}</button>
         </div>
       </div>
     </div>`;
@@ -741,25 +871,35 @@ function wishlistCardHTML(item) {
 
 function renderWishlist() {
   const filtered = wishlistItems.filter((item) => matchesFilters('wishlist', item));
-  $('wishlistCount').textContent = countLabel(filtered.length);
-  wishlistGridEl.innerHTML = filtered.length
-    ? sortItems(filtered, wishlistSortEl.value).map(wishlistCardHTML).join('')
-    : emptyStateHTML('Nothing on the wishlist matches.');
+  $('wishlistCount').textContent = countText('wishlist', filtered.length);
+  if (filtered.length) {
+    redraw(wishlistGridEl, sortItems(filtered, wishlistSortEl.value).map(wishlistCardHTML).join(''));
+    return;
+  }
+  const message = loadMessage('wishlist', 'the wishlist') ?? (wishlistItems.length ? null : 'Nothing on the wishlist yet.');
+  redraw(wishlistGridEl, message ? messageHTML(message) : noMatchesHTML('Nothing on the wishlist matches.'));
 }
 
-wishlistGridEl.addEventListener('click', async (e) => {
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg);
+  } catch (err) {
+    showToast(`Couldn't copy: ${err.message}`, true);
+  }
+}
+
+$('copyContactBtn').addEventListener('click', () => copyText('bigbossg13', 'Discord name copied'));
+
+wishlistGridEl.addEventListener('click', (e) => {
   const editBtn = e.target.closest('[data-edit-wishlist]');
   if (editBtn) openWishlistModal(editBtn.dataset.editWishlist);
 
   const copyBtn = e.target.closest('[data-copy-offer]');
   if (copyBtn) {
     const item = wishlistItems.find((i) => i.id === copyBtn.dataset.copyOffer);
-    try {
-      await navigator.clipboard.writeText(offerText(item, location.origin + location.pathname));
-      showToast('Trade offer copied. Paste it anywhere!');
-    } catch (err) {
-      showToast(`Couldn't copy: ${err.message}`, true);
-    }
+    const offer = offerText({ ...item, program: programOf(item) }, location.origin + location.pathname);
+    copyText(offer, 'Trade offer copied. Paste it anywhere!');
   }
 });
 
@@ -773,7 +913,7 @@ function openWishlistModal(id) {
   $('wishlistId').value = id || '';
   $('wishlistModalTitle').textContent = id ? 'Edit Wishlist Item' : 'Add Wishlist Item';
   $('wishlistDeleteBtn').style.display = id ? '' : 'none';
-  setFormValues(WISHLIST_FIELDS, item);
+  setFormValues(WISHLIST_FIELDS, item, { program: item ? programOf(item) : 'FRC' });
   showPickedChips($('wishlistForm'));
   resetWishlistAutofill();
   startPhotoDraft(item);
@@ -798,7 +938,7 @@ $('wishlistDeleteBtn').addEventListener('click', () => deleteRecord({
   idElId: 'wishlistId',
   hasPhotos: true,
   modalId: 'wishlistModal',
-  confirmMsg: 'Delete this wishlist item?',
+  describe: (id) => `${describeForDelete(wishlistItems.find((item) => item.id === id))} from the wishlist`,
   successMsg: 'Wishlist item deleted',
 }));
 
@@ -832,8 +972,8 @@ function tradeRowHTML(item) {
       <td data-label="Confirmed?">${item.confirmed ? 'Yes' : 'Not yet'}</td>
       <td data-label="Notes">${escapeHtml(item.notes)}</td>
       <td class="admin-only">
-        <button class="btn btn-primary btn-small" data-complete-trade="${item.id}">Mark as traded</button>
-        <button class="btn btn-secondary btn-small" data-edit-trade="${item.id}">Edit</button>
+        <button class="btn btn-primary btn-small" data-complete-trade="${item.id}">Mark as traded${forScreenReaders(`with ${item.who}`)}</button>
+        <button class="btn btn-secondary btn-small" data-edit-trade="${item.id}">Edit${forScreenReaders(`trade with ${item.who}`)}</button>
       </td>
     </tr>`;
 }
@@ -847,7 +987,7 @@ function historyRowHTML(item) {
       <td data-label="Got">${escapeHtml(item.tradingFor)}</td>
       <td data-label="Gave">${escapeHtml(item.trading)}</td>
       <td data-label="Notes">${escapeHtml(item.notes)}</td>
-      <td class="admin-only"><button class="btn btn-secondary btn-small" data-reopen-trade="${item.id}">Move back to pending</button></td>
+      <td class="admin-only"><button class="btn btn-secondary btn-small" data-reopen-trade="${item.id}">Move back to pending${forScreenReaders(`(trade with ${item.who})`)}</button></td>
     </tr>`;
 }
 
@@ -855,10 +995,11 @@ function renderTrades() {
   const pending = sortItems(tradeItems.filter((t) => !t.done).map((t) => ({ ...t, name: t.who })), 'team');
   const history = tradeItems.filter((t) => t.done)
     .sort((a, b) => (b.completedAt?.toMillis() ?? 0) - (a.completedAt?.toMillis() ?? 0));
-  tradesBodyEl.innerHTML = pending.map(tradeRowHTML).join('')
-    || '<tr><td colspan="8" class="empty-state">No pending trades right now.</td></tr>';
-  historyBodyEl.innerHTML = history.map(historyRowHTML).join('')
-    || '<tr><td colspan="7" class="empty-state">No finished trades yet.</td></tr>';
+  const message = loadMessage('trades', 'the trades');
+  redraw(tradesBodyEl, pending.map(tradeRowHTML).join('')
+    || `<tr><td colspan="8" class="empty-state">${message ?? 'No pending trades right now.'}</td></tr>`);
+  redraw(historyBodyEl, history.map(historyRowHTML).join('')
+    || `<tr><td colspan="7" class="empty-state">${message ?? 'No finished trades yet.'}</td></tr>`);
 }
 
 async function setTradeDone(id, done) {
@@ -905,7 +1046,7 @@ $('tradeDeleteBtn').addEventListener('click', () => deleteRecord({
   collectionName: 'trades',
   idElId: 'tradeId',
   modalId: 'tradeModal',
-  confirmMsg: 'Delete this trade?',
+  describe: (id) => `the trade with ${tradeItems.find((item) => item.id === id).who}`,
   successMsg: 'Trade deleted',
 }));
 
@@ -913,3 +1054,5 @@ subscribe('trades', (items) => {
   tradeItems = items;
   renderTrades();
 });
+
+[renderInventory, renderWishlist, renderTrades].forEach((render) => render());

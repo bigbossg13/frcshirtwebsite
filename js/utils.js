@@ -26,9 +26,13 @@ function byTeam(a, b) {
     || (a.year || '').localeCompare(b.year || '');
 }
 
+// Blank or non-numeric scores go last.
+const wantScore = (item) => (Number.isNaN(parseFloat(item.trade)) ? -1 : parseFloat(item.trade));
+
 const SORTS = {
   team: byTeam,
   name: (a, b) => a.name.localeCompare(b.name) || byTeam(a, b),
+  want: (a, b) => wantScore(b) - wantScore(a) || byTeam(a, b),
   newest: (a, b) => addedAt(b) - addedAt(a) || byTeam(a, b),
 };
 
@@ -37,7 +41,7 @@ export function sortItems(items, sortKey) {
 }
 
 const CSV_COLUMNS = [
-  ['Sheet', 'group'], ['Region', 'region'], ['Team', 'team'], ['Name', 'name'], ['Year', 'year'],
+  ['Sheet', 'group'], ['Region', 'region'], ['Program', 'program'], ['Team', 'team'], ['Name', 'name'], ['Year', 'year'],
   ['Size', 'size'], ['Type', 'type'], ['Color', 'color'], ['Status', 'status'],
   ['NAM', 'nam'], ['Notes', 'notes'],
 ];
@@ -59,6 +63,7 @@ export function offerText(item, siteUrl) {
     item.color,
     item.notes,
   ].filter((part) => part && part !== 'N/A');
-  const title = ['Looking for:', item.team, item.name, item.type].filter(Boolean).join(' ');
+  const program = item.program === 'FTC' && /\d/.test(item.team) ? 'FTC' : '';
+  const title = ['Looking for:', program, item.team, item.name, item.type].filter(Boolean).join(' ');
   return `${title}${details.length ? ` (${details.join(', ')})` : ''}\nMy trade list: ${siteUrl}`;
 }

@@ -47,6 +47,15 @@
 
 * { box-sizing: border-box; }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -93,7 +102,7 @@ button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 ::placeholder { color: var(--text-muted); opacity: 1; }
 :focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
-.modal:focus, .lightbox-stage:focus { outline: none; }
+.modal:focus, main:focus { outline: none; }
 body:has(.modal-overlay.open, .lightbox.open) { overflow: hidden; }
 
 .btn {
@@ -144,6 +153,7 @@ nav.tabs {
   font-weight: 600;
   font-size: 0.9rem;
   border-bottom: 3px solid transparent;
+  text-decoration: none;
   white-space: nowrap;
 }
 .tab-btn.active {
@@ -156,6 +166,16 @@ main {
   margin: 0 auto;
   padding: 1.25rem;
 }
+
+.contact {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+}
+.contact .btn { flex: none; }
+.contact a { color: var(--accent-text); font-weight: 600; }
 
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
@@ -265,6 +285,7 @@ main {
 }
 
 .card-title {
+  margin: 0;
   font-weight: 700;
   font-size: 0.95rem;
   display: flex;
@@ -378,6 +399,7 @@ table.trades-table tr:last-child td { border-bottom: none; }
   max-width: 480px;
   max-height: 90vh;
   overflow-y: auto;
+  scroll-padding: 2rem 0 5.5rem; /* keeps the focused field clear of the Save bar */
 }
 
 .modal h2 { margin-top: 0; font-size: 1.1rem; }
@@ -414,12 +436,18 @@ table.trades-table tr:last-child td { border-bottom: none; }
 }
 .form-field textarea { resize: vertical; min-height: 3.5rem; }
 
+.team-entry { display: flex; gap: 0.35rem; }
+.form-field .team-entry select { flex: none; width: 5rem; }
+.form-field .team-entry input { flex: 1; min-width: 0; }
+
 .field-hint {
   margin: 0 0 0.6rem;
   font-size: 0.8rem;
   color: var(--text-muted);
 }
 .field-hint:empty { display: none; }
+.form-error { margin: 0 0 0.6rem; font-size: 0.88rem; font-weight: 600; color: var(--not-text); }
+.form-error:empty { display: none; }
 
 .chips { display: contents; }
 .form-field:has(> .chips) { display: flex; flex-wrap: wrap; gap: 0.35rem; }
@@ -543,6 +571,20 @@ table.trades-table tr:last-child td { border-bottom: none; }
   font-size: 1.8rem;
   line-height: 1;
 }
+.lightbox-close {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  z-index: 1;
+  width: 3rem;
+  height: 3rem;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 1.8rem;
+  line-height: 1;
+}
 #lightboxPrev { left: 1rem; }
 #lightboxNext { right: 1rem; }
 .lightbox-count { position: absolute; bottom: 1rem; color: #fff; }
@@ -566,6 +608,8 @@ table.trades-table tr:last-child td { border-bottom: none; }
 }
 .toast.show { opacity: 1; }
 .toast.error { background: var(--red); }
+/* Out of the way of the Save buttons. */
+body:has(.modal-overlay.open) .toast { top: 1rem; bottom: auto; }
 
 .hint {
   font-size: 0.8rem;
@@ -597,6 +641,7 @@ footer {
   .toolbar input[type="text"], .toolbar select,
   .form-field input, .form-field select, .form-field textarea { font-size: 1rem; }
 
+  .contact { justify-content: space-between; margin: -0.4rem 0 0.7rem; font-size: 0.85rem; }
   .toolbar input[type="text"] { flex-basis: 100%; }
   .chip { min-height: 44px; min-width: 44px; padding: 0.3rem 0.65rem; }
   .modal-actions .btn { padding-inline: 0.75rem; }
@@ -610,6 +655,7 @@ footer {
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
   }
   .toast { bottom: 5rem; }
+  body.is-admin footer { padding-bottom: 5.5rem; }
 
   .filter-toggle { display: inline-block; }
   .filters { display: none; }
@@ -630,4 +676,15 @@ footer {
   table.trades-table td:empty { display: none; }
   .trades-table td.admin-only { display: none; }
   body.is-admin .trades-table td.admin-only { display: block; }
+}
+
+/* The Save bar can wrap to two rows on very narrow screens. */
+@media (max-width: 380px) {
+  .modal { scroll-padding-bottom: 9rem; }
+}
+
+/* Too short for a pinned Save bar: let it scroll with the form. */
+@media (max-height: 520px) {
+  .modal { scroll-padding-bottom: 1rem; }
+  .modal-actions { position: static; }
 }
