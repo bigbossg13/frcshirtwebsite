@@ -12,7 +12,9 @@ a shared catalog everyone who visits can see.
 
 ## Features
 
-- Search, filter, and sort by team number, name, or newest added
+- Search and sort by team number, name, or newest added
+- Group or filter by region and apparel type. Regions come from the team number; for a team
+  the site doesn't know yet, fill in **Region** when editing the shirt
 - Up to 6 photos per shirt, shrunk automatically before upload
 - "New" badge on anything added in the last 14 days (the original sheet import doesn't count)
 - **Copy trade offer** button on wishlist items, for pasting into Discord or GroupMe
@@ -94,6 +96,7 @@ index.html          Page markup for all three tabs + modals
 css/styles.css       Styling
 js/firebase-config.js  Your Firebase project config (fill this in, see step 2)
 js/app.js            App logic: auth, Firestore reads/writes, rendering
+js/categories.js     Team regions and apparel types used for grouping and filters
 js/images.js         Shrinks photos before upload
 js/utils.js          Sorting, CSV export, trade offer text, "New" badge
 js/seed-data.js      One-time import data transcribed from the original sheet
